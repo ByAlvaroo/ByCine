@@ -9,17 +9,31 @@ export let ficha = id => S.cat?.find(c => c.id === id);
 // ---------- Arranque y sesión ----------
 
 async function arranca() {
+  const lento = setTimeout(() => { if (!app.childElementCount) vaciar(app, h('main.puerta', null, h('div.taquilla', null, h('h1', null, marca()), h('p', { role: 'status' }, 'Cargando…')))); }, 700);
+  try { await abre(); } catch (e) { roto(e); } finally { clearTimeout(lento); }
+}
+function roto(e) {
+  console.error(e);
+  puerta(h('p.grande', null, 'Algo ha fallado al abrir'), h('p', null, 'Vuelve a cargar la página. Si sigue igual, manda esto al administrador:'), h('p.ruta', null, `${e?.message || e} (${S.boot?.version || ''})`),
+    h('button.boton.principal', { onclick: () => location.reload() }, 'Volver a cargar'));
+}
+async function abre() {
   try { S.boot = await api('/api/boot'); } catch (e) { return sinConexion(); }
   document.title = S.boot.name;
   if (location.pathname === '/entrar') { if (location.hash.length > 20) return invitacion(location.hash.slice(1)); history.replaceState(null, '', '/'); }
   if (S.boot.setup) return S.boot.local ? primeraVez() : puerta(h('p', null, `${S.boot.name} todavía no está listo. El administrador tiene que crear su cuenta en el ordenador.`));
-  try { S.me = await api('/api/me'); } catch (e) { return e.code === 'red' ? sinConexion() : undefined; }
-  entra();
+  try { S.me = await api('/api/me'); }
+  catch (e) {
+    if (e.code === 'red') return sinConexion();
+    if (['login', 'pending', 'paused', 'expired', 'blocked'].includes(e.code)) return; // ya se ha mostrado qué pasa
+    throw e;
+  }
+  await entra();
 }
 async function entra() {
-  try { await catalogo(); } catch (e) { return e.code === 'red' ? sinConexion() : aviso(e.message, true); }
+  try { await catalogo(); } catch (e) { if (e.code === 'red') return sinConexion(); throw e; }
   marco();
-  pinta();
+  await pinta();
 }
 export async function catalogo() {
   const r = await api('/api/catalog');
@@ -128,7 +142,7 @@ addEventListener('fuera', e => {
 const SEC = [['/', 'Inicio', 'inicio'], ['/peliculas', 'Películas', 'cine'], ['/series', 'Series', 'series'], ['/buscar', 'Buscar', 'buscar'], ['/ajustes', 'Ajustes', 'ajustes']];
 let navs = [];
 function marco() {
-  zona = h('main#zona', { tabindex: '-1' }); zona.id = 'zona'; zona.className = '';
+  zona = h('main', { id: 'zona', tabindex: '-1' });
   const enlace = ([r, t, i], abajo) => h('a', { href: r, 'data-r': r }, abajo && icono(i), h('span', null, t), r === '/ajustes' && h('b.globo'));
   const arriba = h('header.cabeza', null, h('a.logo', { href: '/' }, marca()), h('nav', { 'aria-label': 'Principal' }, SEC.map(x => enlace(x))));
   const abajo = h('nav.pie', { 'aria-label': 'Principal' }, SEC.map(x => enlace(x, true)));
@@ -277,7 +291,7 @@ function rejilla(tipo) {
     vaciar(malla, l.length ? l.map(c => tarjeta(c)) : h('p.nada', null, 'Nada con ese filtro.'));
     chips.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.g === gen));
     const u = new URLSearchParams(); if (gen) u.set('genero', gen); if (ord !== 'nombre') u.set('orden', ord); if (ver) u.set('ver', ver);
-    history.replaceState(history.state, '', location.pathname + (u.size ? '?' + u : ''));
+    history.replaceState(history.state, '', location.pathname + (String(u) ? '?' + u : ''));
   };
   vaciar(chips, [['', 'Todo'], ...Object.keys(cuenta).sort((a, b) => a.localeCompare(b, 'es')).map(g => [g, g])].map(([g, t]) => h('button.chip', { 'data-g': g, onclick: () => { gen = g; pon(); } }, t)));
   const sel = h('select', { 'aria-label': 'Ordenar', onchange: e => { ord = e.target.value; if (tipo !== 'video') guarda('orden', ord); pon(); } }, Object.entries(ORD).map(([k, [t]]) => h('option', { value: k, selected: k === ord }, t)));

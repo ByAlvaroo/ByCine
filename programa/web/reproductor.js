@@ -71,7 +71,13 @@ function monta() {
     toque = ya;
     r.caja.classList.contains('quieto') ? muestra() : r.caja.classList.add('quieto');
   });
-  r.caja.addEventListener('pointermove', e => e.pointerType === 'mouse' && muestra());
+  // El navegador repite «movimientos» aunque el ratón esté quieto: solo cuentan los que cambian de sitio.
+  r.caja.addEventListener('pointermove', e => {
+    if (e.pointerType !== 'mouse' || Math.abs(e.clientX - (r.mx ?? -9)) + Math.abs(e.clientY - (r.my ?? -9)) < 3) return;
+    r.mx = e.clientX; r.my = e.clientY; r.encima = !!e.target.closest?.('button, input, .proximo'); muestra(r.encima ? 2500 : 1300);
+  });
+  r.caja.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') muestra(400); });
+  r.mandos.addEventListener('focusin', e => { if (e.target.matches(':focus-visible')) muestra(4000); });
   document.addEventListener('keydown', teclas, true); document.addEventListener('visibilitychange', visible);
   r.pulso = setInterval(() => manda(r), 10000);
 }
@@ -162,10 +168,16 @@ async function manda(r, ultimo) {
 function visible() { if (document.hidden) manda(R); else if (R && !R.v.paused) despierta(); }
 async function despierta() { try { R.bloqueo = await navigator.wakeLock?.request('screen'); } catch { } }
 
-function muestra() {
+function muestra(espera = matchMedia('(hover: hover)').matches ? 1300 : 2600) {
   const r = R; if (!r) return;
   r.caja.classList.remove('quieto'); clearTimeout(r.oculta);
-  if (!r.v.paused) r.oculta = setTimeout(() => { if (R === r && !r.v.paused && !r.arrastra && !document.querySelector('dialog[open]')) r.caja.classList.add('quieto'); }, 3200);
+  const quita = () => {
+    if (R !== r || r.v.paused) return;
+    if (r.arrastra || document.querySelector('dialog[open]')) return void (r.oculta = setTimeout(quita, 1000));
+    const f = document.activeElement; if (r.mandos.contains(f)) f.blur(); // un botón ya pulsado no deja los mandos puestos
+    r.caja.classList.add('quieto');
+  };
+  if (!r.v.paused) r.oculta = setTimeout(quita, espera);
 }
 function alterna() { const v = R.v; if (R.mensaje.childElementCount) return; v.paused ? v.play().catch(() => { }) : v.pause(); }
 function salta(s) { R.v.currentTime = Math.min(Math.max(0, R.v.currentTime + s), dur() - 1); muestra(); }

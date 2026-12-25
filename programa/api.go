@@ -26,7 +26,7 @@ import (
 //go:embed web
 var webFS embed.FS
 
-const version = "0.2"
+const version = "0.3"
 
 // Place es un punto de partida para elegir carpeta (un disco, Vídeos, Escritorio...).
 type Place struct {

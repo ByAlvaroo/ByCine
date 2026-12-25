@@ -390,7 +390,6 @@ dialog { color: inherit; border: 0; padding: 0; }
 .repro.quieto { cursor: none; }
 .mandos { position: absolute; inset: 0; display: grid; grid-template-rows: auto 1fr auto; background: linear-gradient(rgb(0 0 0 / .72), transparent 28%, transparent 62%, rgb(0 0 0 / .82)); transition: opacity .2s; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 .quieto .mandos { opacity: 0; pointer-events: none; }
-.quieto .mandos:focus-within { opacity: 1; pointer-events: auto; }
 .repro .redondo, .salto { background: none; }
 .repro .redondo:hover, .salto:hover, .calidad:hover { background: rgb(255 255 255 / .16); }
 .rarriba { display: flex; align-items: center; gap: .8rem; padding: .9rem 1rem; }

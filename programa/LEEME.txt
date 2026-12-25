@@ -1,4 +1,4 @@
-BYCINE 0.2
+BYCINE 0.3
 Tu videoteca, en tu propio ordenador.
 
 
@@ -16,7 +16,7 @@ EMPEZAR
 3. Crea tu cuenta de administrador y sigue los tres pasos que salen en Inicio:
    las carpetas de tus vídeos, la clave gratuita de TMDB y los usuarios.
 
-¿Vienes de la 0.1? Apágala, sustituye la carpeta entera por esta y ábrela.
+¿Vienes de otra versión? Apágala, sustituye la carpeta entera por esta y ábrela.
 Tus usuarios, carpetas y fichas se conservan.
 
 
