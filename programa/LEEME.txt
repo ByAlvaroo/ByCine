@@ -1,4 +1,4 @@
-BYCINE 0.1
+BYCINE 0.2
 Tu videoteca, en tu propio ordenador.
 
 
@@ -14,7 +14,31 @@ EMPEZAR
      Sin eso, el móvil y el iPad no podrán entrar por la WiFi.
 
 3. Crea tu cuenta de administrador y sigue los tres pasos que salen en Inicio:
-   la carpeta de tus vídeos, la clave gratuita de TMDB y los usuarios.
+   las carpetas de tus vídeos, la clave gratuita de TMDB y los usuarios.
+
+¿Vienes de la 0.1? Apágala, sustituye la carpeta entera por esta y ábrela.
+Tus usuarios, carpetas y fichas se conservan.
+
+
+VARIAS CARPETAS, DISCOS Y ORDENADORES
+
+- Ajustes > Biblioteca > Añadir carpetas: marca todas las que quieras, también
+  de discos distintos. En "Escribir o pegar rutas" valen las carpetas de red,
+  como \\PORTATIL\Series.
+- Si desconectas un disco externo, sus vídeos esperan. Al volver a conectarlo
+  salen solos, aunque Windows le ponga otra letra.
+- Otro PC: abre ByCine también en ese, añade allí sus carpetas y activa
+  "Compartir los vídeos de este ordenador". Luego, en el principal, pulsa
+  "Añadir ordenador" y pon la dirección y el código que te ha dado.
+  Los dos tienen que estar encendidos para ver lo que hay en cada uno.
+
+
+INVITAR A ALGUIEN
+
+- Activa antes Ajustes > Fuera de casa, para que el enlace valga en su casa.
+- Ajustes > Usuarios > Crear usuario. Deja la contraseña vacía y mándale el
+  enlace que te sale: la elige esa persona, y no tiene que instalar Tailscale.
+- Con "Administrador" activado tiene acceso a todo, pero no puede quitarte a ti.
 
 
 ENTRAR DESDE OTROS DISPOSITIVOS

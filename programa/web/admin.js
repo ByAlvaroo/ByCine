@@ -1,6 +1,6 @@
 // Ajustes: la parte de cada usuario y todo lo del administrador.
 import { S, h, vaciar, icono, api, aviso, intenta, ventana, pregunta, hace, peso, plural, reloj, duracion, resol, guarda, lee, foto, srcCartel, img, copiar, norma, instalada } from './nucleo.js';
-import { catalogo, refrescaYo, campo, cartel, tarjeta, pasosInstalar, pinta, ir, barra } from './app.js';
+import { catalogo, refrescaYo, campo, cartel, tarjeta, instalar, pinta, ir, barra } from './app.js';
 
 let E = null; // último estado del administrador
 const estado = async () => E = await api('/api/admin/state');
@@ -32,7 +32,7 @@ function cuenta() {
     seccion('Mi cuenta', h('p', null, `Has entrado como ${S.me.name}. Este es el dispositivo número ${S.me.device}.`), h('button.boton', { onclick: async () => { await api('/api/logout', {}).catch(() => { }); location.replace('/'); } }, 'Cerrar sesión')),
     seccion('Aspecto', seg),
     seccion('Idioma al reproducir', h('div.dos', null, h('label.campo', null, h('span', null, 'Audio'), sel('audioPref')), h('label.campo', null, h('span', null, 'Subtítulos'), sel('subPref', h('option', { value: '' }, 'Ninguno'))))),
-    !instalada() && seccion('Llevarla como app', pasosInstalar()));
+    !instalada() && seccion('Llevarla como app', instalar()));
 }
 
 // ---------- Ahora ----------
@@ -64,7 +64,7 @@ function resumen(l) {
 }
 function usuarios() {
   return h('div', null, pendientes(), seccion(null, h('header.cab2', null, h('h2', null, 'Usuarios'), h('a.boton.principal', { href: '/ajustes/usuarios/nuevo' }, icono('mas'), 'Crear usuario')),
-    h('ul.lista.pulsable', null, E.users.map(u => h('li', null, h('a', { href: `/ajustes/usuarios/${u.id}` }, h('span.letra', { 'aria-hidden': 'true' }, u.name[0].toUpperCase()), h('span.crece', null, h('strong', null, u.name), u.admin ? h('p', null, 'Administrador') : h('p', null, u.paused ? 'En pausa' : u.expired ? 'Caducado' : resumen(u.limits)), h('small', null, `${plural(u.devices.length, 'dispositivo', 'dispositivos')}, última vez ${hace(u.last)}`)), icono('sig')))))),
+    h('ul.lista.pulsable', null, E.users.map(u => h('li', null, h('a', { href: `/ajustes/usuarios/${u.id}` }, h('span.letra', { 'aria-hidden': 'true' }, u.name[0].toUpperCase()), h('span.crece', null, h('strong', null, u.name), u.admin ? h('p', null, u.owner ? 'Administrador principal' : 'Administrador, con acceso a todo') : h('p', null, u.paused ? 'En pausa' : u.expired ? 'Caducado' : resumen(u.limits)), h('small', null, `${plural(u.devices.length, 'dispositivo', 'dispositivos')}, última vez ${hace(u.last)}`)), icono('sig')))))),
     E.users.length < 2 && h('p.suave', null, 'Crea un usuario para cada persona. Solo verán el catálogo y el reproductor: ni subir, ni borrar, ni cambiar títulos.'));
 }
 
@@ -81,9 +81,9 @@ const clave = () => { const p = ['cine', 'luna', 'faro', 'roble', 'nube', 'trigo
 function usuario(id) {
   const nuevo = id === 'nuevo', u = nuevo ? { name: '', limits: { folders: [] }, devices: [] } : E.users.find(x => x.id === id);
   if (!u) { ir('/ajustes/usuarios', true); return h('div'); }
-  const l = u.limits;
+  const l = u.limits, yo = u.id === S.me.id, puedo = nuevo || !u.admin || yo || S.me.owner;
   const nom = campo('Nombre de usuario', { value: u.name, required: true, maxlength: 30, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' });
-  const pas = campo(nuevo ? 'Contraseña' : 'Contraseña nueva', { type: 'text', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', required: nuevo, minlength: u.admin ? 8 : 6, placeholder: nuevo ? '' : 'Déjala vacía para no cambiarla' }, `${u.admin ? 8 : 6} caracteres o más.${nuevo ? '' : ' Si la cambias, tendrá que volver a entrar en todos sus dispositivos.'}`);
+  const pas = campo(nuevo ? 'Contraseña' : 'Contraseña nueva', { type: 'text', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', placeholder: nuevo ? 'Vacía, la elige con un enlace' : 'Déjala vacía para no cambiarla' }, nuevo ? 'Lo más cómodo es dejarla vacía: te damos un enlace para mandárselo y la elige esa persona.' : 'Seis caracteres o más, u ocho si es administrador. Si la cambias, tendrá que volver a entrar en todos sus dispositivos.');
   const inP = pas.querySelector('input');
   const disp = contador('Máximo de dispositivos', l.maxDevices, 'Cuántos aparatos distintos puede usar en total.');
   const pant = contador('Pantallas a la vez', l.maxScreens, 'Cuántos vídeos puede ver al mismo tiempo.');
@@ -95,23 +95,27 @@ function usuario(id) {
   const edad = elige('Edad máxima', l.maxAge || 0, [[0, 'Sin límite'], [7, 'Hasta 7 años'], [12, 'Hasta 12 años'], [16, 'Hasta 16 años']], 'Con límite, tampoco ve lo que no tiene edad puesta.');
   const cal = elige('Calidad máxima', l.maxQuality || 0, [[0, 'Sin límite'], [1080, '1080p'], [720, '720p'], [480, '480p']], 'Bájala si se corta fuera de casa.');
   const fin = campo('Su acceso caduca el', { type: 'date', value: l.until || '' }, 'Vacío, no caduca nunca.');
+  const adm = interruptor('Administrador', u.admin, `Acceso a todo: ve y cambia carpetas, fichas, usuarios y ajustes. No puede borrar tu cuenta ni nombrar a otros.${nuevo || u.admin ? '' : ' Si no le pones contraseña nueva aquí, la elegirá con un enlace.'}`, e => { limites.hidden = e.target.checked; });
+  const limites = seccion('Límites', disp.el, pant.el, apr, solo, cajas, h('div.dos', null, edad, cal), fin, pau);
+  limites.hidden = !!u.admin;
   const err = h('p.error', { role: 'alert' });
   const marca = x => x.querySelector('input').checked;
   const form = h('form', {
     onsubmit: async e => {
       e.preventDefault(); err.textContent = '';
       const folders = marca(solo) ? [...cajas.querySelectorAll('input:checked')].map(x => x.value) : [];
-      if (marca(solo) && !folders.length) return void (err.textContent = 'Marca al menos una carpeta o desactiva «Elegir qué carpetas ve».');
+      if (!marca(adm) && marca(solo) && !folders.length) return void (err.textContent = 'Marca al menos una carpeta o desactiva «Elegir qué carpetas ve».');
       const name = nom.querySelector('input').value.trim(), pass = inP.value;
       try {
-        await api('/api/admin/users', { id: nuevo ? '' : u.id, name, pass, paused: marca(pau), limits: { maxDevices: disp.v, maxScreens: pant.v, approve: marca(apr), folders, maxAge: +edad.querySelector('select').value, maxQuality: +cal.querySelector('select').value, until: fin.querySelector('input').value } });
-        if (nuevo) { await compartir(name, pass); ir('/ajustes/usuarios'); } else { aviso('Cambios guardados'); recarga(); }
+        const r = await api('/api/admin/users', { id: nuevo ? '' : u.id, name, pass, paused: marca(pau), admin: S.me.owner && !u.owner ? marca(adm) : undefined, limits: { maxDevices: disp.v, maxScreens: pant.v, approve: marca(apr), folders, maxAge: +edad.querySelector('select').value, maxQuality: +cal.querySelector('select').value, until: fin.querySelector('input').value } });
+        if (nuevo || r.invite) { await compartir(name, pass, r.invite); ir('/ajustes/usuarios'); } else { aviso('Cambios guardados'); recarga(); }
       } catch (x) { err.textContent = x.message; }
     }
-  }, seccion(nuevo ? 'Usuario nuevo' : u.name, h('div.dos', null, nom, h('div.conboton', null, pas, h('button.boton.fino', { type: 'button', onclick: () => { inP.value = clave(); } }, 'Inventar una')))),
-    !u.admin && seccion('Límites', disp.el, pant.el, apr, solo, cajas, h('div.dos', null, edad, cal), fin, pau),
-    err, h('div.botones.pegado', null, h('button.boton.principal', null, nuevo ? 'Crear usuario' : 'Guardar cambios'), h('a.boton', { href: '/ajustes/usuarios' }, 'Volver'),
-      !nuevo && !u.admin && h('button.boton.peligro', { type: 'button', onclick: intenta(async () => { if (await pregunta(`Borrar a ${u.name}`, 'Se cierra su sesión en todos sus dispositivos y se pierde por dónde iba en cada película. No se puede deshacer.', 'Borrar usuario')) { await api(`/api/admin/users/${u.id}`, undefined, 'DELETE'); aviso('Usuario borrado'); await refrescaYo(); ir('/ajustes/usuarios'); } }) }, 'Borrar usuario')));
+  }, seccion(nuevo ? 'Usuario nuevo' : u.name, h('div.dos', null, nom, h('div.conboton', null, pas, h('button.boton.fino', { type: 'button', onclick: () => { inP.value = clave(); } }, 'Inventar una'))), S.me.owner && !u.owner && adm, !puedo && h('p.suave', null, 'Es administrador: solo el principal puede cambiar su cuenta.')),
+    limites,
+    err, h('div.botones.pegado', null, puedo && h('button.boton.principal', null, nuevo ? 'Crear usuario' : 'Guardar cambios'), h('a.boton', { href: '/ajustes/usuarios' }, 'Volver'),
+      !nuevo && !u.owner && !yo && puedo && h('button.boton', { type: 'button', onclick: intenta(async () => { if (await pregunta(`Enlace para ${u.name}`, 'Con él elige una contraseña nueva y entra. Si tenía otro enlace sin usar, deja de valer.', 'Crear enlace')) compartir(u.name, '', (await api('/api/admin/invite', { user: u.id })).invite); }) }, 'Enlace de invitación'),
+      !nuevo && !u.owner && !yo && puedo && h('button.boton.peligro', { type: 'button', onclick: intenta(async () => { if (await pregunta(`Borrar a ${u.name}`, 'Se cierra su sesión en todos sus dispositivos y se pierde por dónde iba en cada película. No se puede deshacer.', 'Borrar usuario')) { await api(`/api/admin/users/${u.id}`, undefined, 'DELETE'); aviso('Usuario borrado'); await refrescaYo(); ir('/ajustes/usuarios'); } }) }, 'Borrar usuario')));
   return h('div', null, form, !nuevo && seccion('Dispositivos', u.devices.length ? h('ul.lista', null, u.devices.map(d => dispositivo(d, u))) : h('p.suave', null, 'Todavía no ha entrado desde ninguno.')));
 }
 function dispositivo(d, u) {
@@ -129,13 +133,15 @@ function renombra(d, pon) {
   const c = campo('Nombre', { value: d.name, maxlength: 40, placeholder: 'iPad del salón' });
   const cierra = ventana(`Dispositivo número ${d.num}`, h('form.cuerpo', { onsubmit: intenta(async e => { e.preventDefault(); const v = c.querySelector('input').value; cierra(); await pon({ name: v }); }) }, c, h('div.botones', null, h('button.boton.principal', null, 'Guardar nombre'))));
 }
-async function compartir(name, pass) {
+async function compartir(name, pass, invite) {
   const rem = await api('/api/admin/remote').catch(() => ({}));
-  const url = rem.on ? rem.url : E.urls[0] || location.origin;
-  const texto = `Entra en ${url}\nUsuario: ${name}\nContraseña: ${pass}`;
+  const url = (rem.on ? rem.url : E.urls[0] || location.origin).replace(/\/$/, '');
+  const texto = invite ? `${url}/entrar#${invite}` : `Entra en ${url}\nUsuario: ${name}\nContraseña: ${pass}`;
   return new Promise(ok => {
-    const c = ventana(`${name} ya puede entrar`, h('div.cuerpo', null, h('pre.datos-acceso', null, texto), h('p.suave', null, 'Cópialo ahora: la contraseña no se vuelve a mostrar.', !rem.on && ' Esta dirección solo funciona en la WiFi de tu casa. Para que entre desde la suya, activa antes «Fuera de casa».'),
-      h('div.botones', null, h('button.boton.principal', { onclick: () => copiar(texto) }, 'Copiar'), navigator.share && h('button.boton', { onclick: () => navigator.share({ text: texto }).catch(() => { }) }, 'Compartir'), h('button.boton', { onclick: () => c() }, 'Listo'))), { alCerrar: ok });
+    const c = ventana(invite ? `Invita a ${name}` : `${name} ya puede entrar`, h('div.cuerpo', null, invite && h('p', null, 'Mándale este enlace. Al abrirlo elige su contraseña y entra, desde el móvil, la tablet o el ordenador.'), h('pre.datos-acceso', null, texto),
+      h('p.suave', null, invite ? 'Sirve una sola vez y caduca a los 7 días. Quien lo abra entra como esa persona, así que mándaselo solo a ella.' : 'Cópialo ahora: la contraseña no se vuelve a mostrar.'),
+      !rem.on && h('p.error', null, 'Esta dirección solo funciona en la WiFi de tu casa. Para que entre desde la suya, activa antes «Fuera de casa» y crea el enlace después.'),
+      h('div.botones', null, h('button.boton.principal', { onclick: () => copiar(texto) }, invite ? 'Copiar enlace' : 'Copiar'), navigator.share && h('button.boton', { onclick: () => navigator.share(invite ? { text: `${name}, entra aquí para ver ${S.me.app}: ${texto}` } : { text: texto }).catch(() => { }) }, 'Compartir'), h('button.boton', { onclick: () => c() }, 'Listo'))), { alCerrar: ok });
   });
 }
 
@@ -148,20 +154,46 @@ function progreso(s) {
 }
 function biblioteca() {
   const hueco = h('div'); let corria = E.scan.running;
-  const pon = () => vaciar(hueco,
-    seccion(null, h('header.cab2', null, h('h2', null, 'Carpetas'), h('button.boton.principal', { onclick: () => eligeCarpeta() }, icono('mas'), 'Añadir carpeta')),
-      !E.settings.ffmpeg && h('p.error', null, 'Falta la carpeta «ffmpeg» junto a ByCine.exe. Descomprime el zip entero y ábrelo desde ahí.'),
-      E.folders.length ? h('ul.lista', null, E.folders.map(f => h('li', null, icono('carpeta'), h('div.crece', null, h('strong', null, f.name), h('p', null, `${TIPOS.find(t => t[0] === f.kind)[1]}, ${plural(f.files, 'vídeo', 'vídeos')}, ${peso(f.size)}`), h('small.ruta', null, f.path), f.offline && h('small.error', null, 'No está disponible. Conecta el disco y pulsa «Buscar cambios».')),
-        h('div.botones', null, h('button.boton.fino', { onclick: () => cambiaCarpeta(f) }, 'Cambiar'), h('button.boton.fino', { onclick: intenta(async () => { if (await pregunta(`Quitar «${f.name}»`, 'Desaparece de la videoteca. Los archivos de tu ordenador no se tocan.', 'Quitar carpeta')) { await api(`/api/admin/folders/${f.id}`, undefined, 'DELETE'); await estado(); await refrescaYo(); pon(); } }) }, 'Quitar'))))) : h('p.suave', null, 'Elige la carpeta donde tienes tus películas y series. También se leen todas las carpetas que haya dentro, y los archivos se quedan donde están.'),
-      progreso(E.scan), E.folders.length > 0 && !E.scan.running && h('div.botones', null, h('button.boton', { onclick: intenta(async () => { await api('/api/admin/scan', {}); await estado(); pon(); }) }, 'Buscar cambios'))),
-    E.bad.length > 0 && seccion(`${plural(E.bad.length, 'archivo que no se puede', 'archivos que no se pueden')} leer`, h('ul.registro', null, E.bad.map(b => h('li', null, h('span.ruta', null, b.path), h('small', null, b.why))))));
-  const eligeCarpeta = () => explorador(async () => { await estado(); pon(); });
+  const quita = f => intenta(async () => { if (await pregunta(`Quitar «${f.name}»`, 'Desaparece de la videoteca. Los archivos no se tocan.', 'Quitar carpeta')) { await api(`/api/admin/folders/${f.id}`, undefined, 'DELETE'); await estado(); await refrescaYo(); pon(); } });
+  const fila = f => h('li', null, icono('carpeta'), h('div.crece', null, h('strong', null, f.name), h('p', null, `${TIPOS.find(t => t[0] === f.kind)[1]}, ${plural(f.files, 'vídeo', 'vídeos')}, ${peso(f.size)}`), h('small.ruta', null, f.path), f.offline && !f.node && h('small.error', null, 'No está disponible. En cuanto conectes el disco, vuelve a salir solo.')),
+    !f.node && h('div.botones', null, h('button.boton.fino', { onclick: () => cambiaCarpeta(f) }, 'Cambiar'), h('button.boton.fino', { onclick: quita(f) }, 'Quitar')));
+  const pon = () => {
+    const mias = E.folders.filter(f => !f.node);
+    vaciar(hueco,
+      seccion(null, h('header.cab2', null, h('h2', null, 'Carpetas de este ordenador'), h('button.boton.principal', { onclick: () => explorador(async () => { await estado(); pon(); }) }, icono('mas'), 'Añadir carpetas')),
+        !E.settings.ffmpeg && h('p.error', null, 'Falta la carpeta «ffmpeg» junto a ByCine.exe. Descomprime el zip entero y ábrelo desde ahí.'),
+        mias.length ? h('ul.lista', null, mias.map(fila)) : h('p.suave', null, 'Elige las carpetas donde tienes tus películas y series. Pueden ser varias y de discos distintos. Se lee todo lo que haya dentro, y los archivos se quedan donde están.'),
+        progreso(E.scan), (E.folders.length > 0 || E.nodes.length > 0) && !E.scan.running && h('div.botones', null, h('button.boton', { onclick: intenta(async () => { await api('/api/admin/scan', {}); await estado(); pon(); }) }, 'Buscar cambios'))),
+      seccion(null, h('header.cab2', null, h('h2', null, 'Otros ordenadores'), h('button.boton', { onclick: () => vincula() }, icono('mas'), 'Añadir ordenador')),
+        E.nodes.length ? h('ul.lista', null, E.nodes.map(n => h('li.nodo', null, h('div.cabnodo', null, h('div.crece', null, h('strong', null, n.name), h('p', { class: n.online ? 'si' : 'error' }, n.online ? 'Conectado' : n.error && n.error !== 'Está apagado o sin conexión.' ? n.error : 'Apagado o sin conexión'), h('small.ruta', null, `${n.url}, ${plural(n.files, 'vídeo', 'vídeos')}, ${peso(n.size)}`)),
+          h('div.botones', null, h('button.boton.fino', { onclick: () => vincula(n) }, 'Cambiar'), h('button.boton.fino', { onclick: intenta(async () => { if (await pregunta(`Quitar «${n.name}»`, 'Sus vídeos desaparecen de tu videoteca. En ese ordenador no se toca nada.', 'Quitar ordenador')) { await api(`/api/admin/nodes/${n.id}`, undefined, 'DELETE'); await estado(); await refrescaYo(); pon(); } }) }, 'Quitar'))),
+          E.folders.some(f => f.node === n.id) && h('ul.lista', null, E.folders.filter(f => f.node === n.id).map(fila))))) : h('p.suave', null, 'Suma los vídeos de tu portátil o de otro PC. Salen todos juntos en el mismo catálogo, con los mismos usuarios.'),
+        comparte()),
+      E.bad.length > 0 && seccion(`${plural(E.bad.length, 'archivo que no se puede', 'archivos que no se pueden')} leer`, h('ul.registro', null, E.bad.map(b => h('li', null, h('span.ruta', null, b.path), h('small', null, b.why))))));
+  };
+  const comparte = () => {
+    const s = E.share, dir = E.urls[0] || location.origin;
+    const manda = async d => { await api('/api/admin/share', d); await estado(); pon(); };
+    return h('div.comparte', null, interruptor('Compartir los vídeos de este ordenador', s.on, 'Actívalo en el ordenador que tiene los vídeos, no en el principal.', intenta(e => manda({ on: e.target.checked }))),
+      s.on && h('div.enlace-listo', null, h('p', null, 'En el ordenador principal, entra en Biblioteca, pulsa «Añadir ordenador» y pon esto:'), h('dl.detalles', null, h('div', null, h('dt', null, 'Dirección'), h('dd', null, h('strong', null, dir))), h('div', null, h('dt', null, 'Código'), h('dd', null, h('strong.codigo', null, s.code)))),
+        h('div.botones', null, h('button.boton', { onclick: () => copiar(`Dirección: ${dir}\nCódigo: ${s.code}`) }, 'Copiar'), h('button.boton', { onclick: intenta(async () => { if (await pregunta('Cambiar el código', 'El ordenador que usa el código de ahora dejará de ver estos vídeos hasta que pongas el nuevo.', 'Cambiar código')) await manda({ on: true, new: true }); }) }, 'Cambiar código')),
+        h('p.suave', null, 'Con este código se pueden ver los vídeos de este ordenador, pero no cambiar nada. Si los dos ordenadores están en casas distintas, activa aquí «Fuera de casa» y usa ese enlace como dirección.')));
+  };
+  const vincula = n => {
+    const d = campo('Dirección', { value: n?.url || '', required: true, placeholder: 'http://192.168.1.30:8420', autocapitalize: 'none', spellcheck: 'false', autocomplete: 'off' });
+    const k = campo('Código', { required: !n, placeholder: n ? 'Déjalo vacío para no cambiarlo' : 'XXXX-XXXX-XXXX', autocapitalize: 'characters', spellcheck: 'false', autocomplete: 'off' });
+    const m = campo('Nombre', { value: n?.name || '', maxlength: 30, placeholder: 'Portátil' }, 'Si lo dejas vacío, se usa el nombre de ese ordenador.');
+    const err = h('p.error', { role: 'alert' }), b = h('button.boton.principal', null, n ? 'Guardar cambios' : 'Vincular'), val = x => x.querySelector('input').value;
+    const c = ventana(n ? `Cambiar «${n.name}»` : 'Añadir ordenador', h('form.cuerpo', { onsubmit: async e => { e.preventDefault(); err.textContent = ''; b.disabled = true; b.textContent = 'Conectando…'; try { const r = await api('/api/admin/nodes', { id: n?.id || '', url: val(d), code: val(k), name: val(m) }); c(); aviso(`${r.name} vinculado`); await estado(); pon(); } catch (x) { err.textContent = x.message; b.disabled = false; b.textContent = n ? 'Guardar cambios' : 'Vincular'; } } },
+      !n && h('ol.pasos-texto', null, h('li', null, 'Abre ByCine en el otro ordenador y crea allí su cuenta.'), h('li', null, 'Entra en Ajustes, Biblioteca, y añade sus carpetas.'), h('li', null, 'Activa «Compartir los vídeos de este ordenador» y copia aquí lo que te sale.')), d, k, m, err, h('div.botones', null, b)));
+  };
   const cambiaCarpeta = f => {
     const n = campo('Nombre', { value: f.name, maxlength: 40 }), t = tipos(f.kind);
-    const c = ventana('Cambiar carpeta', h('form.cuerpo', { onsubmit: intenta(async e => { e.preventDefault(); await api('/api/admin/folders', { id: f.id, name: n.querySelector('input').value, kind: t.v, path: f.path }); c(); await estado(); pon(); }) }, n, t.el, h('div.botones', null, h('button.boton.principal', null, 'Guardar cambios'))));
+    const c = ventana('Cambiar carpeta', h('form.cuerpo', { onsubmit: intenta(async e => { e.preventDefault(); await api('/api/admin/folders', { id: f.id, name: n.querySelector('input').value, kind: t.v }); c(); await estado(); pon(); }) }, n, t.el, h('div.botones', null, h('button.boton.principal', null, 'Guardar cambios'))));
   };
   pon();
-  return { nodo: hueco, limpiar: repite(1500, async () => { if (!E.scan.running && !corria) return; await estado(); if (corria && !E.scan.running) await refrescaYo(); corria = E.scan.running; if (!document.querySelector('dialog[open]')) pon(); }) };
+  let vuelta = 0;
+  return { nodo: hueco, limpiar: repite(1500, async () => { if (!E.scan.running && !corria && ++vuelta % 6) return; await estado(); if (corria && !E.scan.running) await refrescaYo(); corria = E.scan.running; if (!document.querySelector('dialog[open]') && !hueco.contains(document.activeElement?.closest('input'))) pon(); }) };
 }
 function tipos(v) {
   const n = 'tipo' + Math.random();
@@ -169,19 +201,39 @@ function tipos(v) {
   return { el, get v() { return el.querySelector('input:checked').value; } };
 }
 function explorador(hecho) {
-  const hueco = h('div.cuerpo'); let cierra;
+  const sel = new Map(), t = tipos('auto'); let cierra, aqui = null;
+  const lista = h('div.exp'), elegidas = h('div.elegidas'), pie = h('div.botones.fijo'), err = h('div.error', { role: 'alert' });
+  const marcar = (ruta, si) => { si ? sel.set(ruta, 1) : sel.delete(ruta); pinta(); };
+  const pinta = () => {
+    const l = [...sel.keys()];
+    lista.querySelectorAll('input[data-ruta]').forEach(i => { i.checked = sel.has(i.dataset.ruta); });
+    vaciar(elegidas, l.length > 0 && h('ul', { 'aria-label': 'Carpetas elegidas' }, l.map(r => h('li', null, h('span.ruta', null, r), h('button.redondo', { type: 'button', 'aria-label': `Quitar ${r}`, onclick: () => marcar(r, false) }, icono('cerrar'))))),
+      l.length > 0 && t.el);
+    vaciar(pie, h('button.boton.principal', { type: 'button', disabled: !l.length, onclick: anade }, l.length > 1 ? `Añadir ${l.length} carpetas` : l.length ? 'Añadir carpeta' : 'Marca una o varias carpetas'));
+  };
+  const anade = async e => {
+    const b = e.currentTarget; b.disabled = true; b.textContent = 'Comprobando…'; err.replaceChildren();
+    try {
+      const r = await api('/api/admin/folders', { paths: [...sel.keys()], kind: t.v });
+      hecho();
+      if (!r.fails.length) { cierra(); return aviso(r.added > 1 ? `${r.added} carpetas añadidas` : 'Carpeta añadida'); }
+      sel.clear(); r.fails.forEach(f => sel.set(f.path, 1));
+      vaciar(err, r.added > 0 && h('p', null, r.added > 1 ? `${r.added} añadidas. Estas no:` : r.added ? 'Una añadida. Estas no:' : ''), r.fails.map(f => h('p', null, `${f.path}: ${f.error}`)));
+    } catch (x) { err.textContent = x.message; }
+    pinta(); err.scrollIntoView({ block: 'end' });
+  };
+  const casilla = (ruta, nombre) => h('label.toca', { title: `Elegir ${nombre}` }, h('input', { type: 'checkbox', 'data-ruta': ruta, 'aria-label': `Elegir ${nombre}`, checked: sel.has(ruta), onchange: e => marcar(ruta, e.target.checked) }));
   const abre = intenta(async p => {
-    const r = await api('/api/admin/browse?path=' + encodeURIComponent(p));
-    const t = tipos('auto');
-    vaciar(hueco, h('div.migas', null, r.path ? [h('button.boton.fino', { onclick: () => abre(r.up) }, icono('atras'), 'Subir'), h('span.ruta', null, r.path)] : h('span', null, 'Elige dónde buscar')),
-      h('ul.explora', null, r.dirs.map(d => h('li', null, h('button', { onclick: () => abre(d.path) }, icono('carpeta'), d.name, icono('sig')))), !r.dirs.length && h('li.suave', null, r.videos ? 'No hay más carpetas dentro.' : 'Esta carpeta está vacía.')),
-      r.path && h('p.suave', null, r.videos ? `${plural(r.videos, 'vídeo suelto', 'vídeos sueltos')} en esta carpeta. ` : '', 'Se añade con todo lo que tiene dentro.'),
-      r.path && t.el,
-      r.path && h('div.botones', null, h('button.boton.principal', { onclick: intenta(async () => { await api('/api/admin/folders', { path: r.path, kind: t.v }); cierra(); aviso('Carpeta añadida'); hecho(); }) }, 'Añadir esta carpeta')));
-    hueco.closest('dialog')?.scrollTo(0, 0);
+    const r = await api('/api/admin/browse?path=' + encodeURIComponent(p)); aqui = r.path;
+    vaciar(lista, h('div.migas', null, r.path ? [h('button.boton.fino', { type: 'button', onclick: () => abre(r.up) }, icono('atras'), 'Subir'), h('span.ruta', null, r.path)] : h('span', null, 'Marca las que quieras, también de discos distintos')),
+      h('ul.explora', null, r.path && h('li.esta', null, casilla(r.path, 'esta carpeta entera'), h('span', null, 'Esta carpeta entera', r.videos > 0 && h('small', null, plural(r.videos, 'vídeo suelto', 'vídeos sueltos'))))
+        , r.dirs.map(d => h('li', null, casilla(d.path, d.name), h('button', { type: 'button', onclick: () => abre(d.path) }, icono('carpeta'), d.name, icono('sig'))))));
   });
-  cierra = ventana('Añadir carpeta', hueco, { ancha: true });
-  abre('');
+  const area = h('textarea', { rows: 3, placeholder: 'D:\\Pelis\n\\\\PORTATIL\\Series', 'aria-label': 'Rutas', spellcheck: 'false', autocapitalize: 'none' });
+  const escribe = h('details.escribe', null, h('summary', null, 'Escribir o pegar rutas'), h('p.suave', null, 'Una por línea. Valen también las carpetas compartidas de tu red, como \\\\PORTATIL\\Series.'), area,
+    h('button.boton.fino', { type: 'button', onclick: () => { area.value.split('\n').map(x => x.trim().replace(/^"|"$/g, '')).filter(Boolean).forEach(x => sel.set(x, 1)); area.value = ''; escribe.open = false; pinta(); elegidas.scrollIntoView({ block: 'nearest' }); } }, 'Poner en la lista'));
+  cierra = ventana('Añadir carpetas', h('div.cuerpo', null, lista, escribe, elegidas, err, pie), { ancha: true });
+  abre(''); pinta();
 }
 
 // ---------- Fichas ----------

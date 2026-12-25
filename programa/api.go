@@ -26,7 +26,7 @@ import (
 //go:embed web
 var webFS embed.FS
 
-const version = "0.1"
+const version = "0.2"
 
 // Place es un punto de partida para elegir carpeta (un disco, Vídeos, Escritorio...).
 type Place struct {
@@ -107,6 +107,7 @@ func routes() http.Handler {
 	})
 	route(m, "POST /api/setup", open, handleSetup)
 	route(m, "POST /api/login", open, handleLogin)
+	route(m, "POST /api/invite", open, handleInvite)
 	route(m, "POST /api/logout", open, handleLogout)
 	route(m, "GET /api/me", user, apiMe)
 	route(m, "POST /api/me", user, apiMePrefs)
@@ -121,6 +122,7 @@ func routes() http.Handler {
 	route(m, "POST /api/play/{id}/beat", user, apiBeat)
 	route(m, "POST /api/play/{id}/stop", user, apiStop)
 	adminRoutes(m)
+	nodeRoutes(m)
 
 	m.HandleFunc("GET /v/{id}/{name}", handleMedia)
 	m.HandleFunc("GET /img/t/{size}/{name}", func(w http.ResponseWriter, r *http.Request) {
@@ -300,6 +302,9 @@ func sortFiles(l []*File) {
 		if a.Bad != b.Bad {
 			return a.Bad == ""
 		}
+		if a.Missing != b.Missing { // la copia que se puede ver ahora, primero
+			return !a.Missing
+		}
 		if a.Video != nil && b.Video != nil && a.Video.H != b.Video.H {
 			return a.Video.H > b.Video.H
 		}
@@ -336,16 +341,18 @@ func makeCard(u *User, t *Title, fl []*File) Card {
 		c.Minutes = int(fl[0].Duration/60 + 0.5)
 	}
 	prog := db.Progress[u.ID]
-	ss, eps, done := map[int]bool{}, map[string]bool{}, 0
+	ss, eps, seen, done := map[int]bool{}, map[string]bool{}, map[string]bool{}, 0
 	for _, f := range fl {
 		c.Added = max(c.Added, f.Added.Unix())
 		if f.Video != nil {
 			c.Res = max(c.Res, resOf(f.Video))
 		}
+		ep := fmt.Sprint(f.Season, "x", f.Episode)
 		if p := prog[f.ID]; p != nil && p.Done {
 			done++
+			seen[ep] = true
 		}
-		ss[f.Season], eps[fmt.Sprint(f.Season, "x", f.Episode)] = true, true
+		ss[f.Season], eps[ep] = true, true
 	}
 	if t.Kind == "video" {
 		c.Added = t.Added.Unix()
@@ -353,7 +360,7 @@ func makeCard(u *User, t *Title, fl []*File) Card {
 	if t.Kind == "show" {
 		c.Eps, c.Seasons = len(eps), len(ss)
 		if len(fl) > 0 {
-			c.Seen = float64(done) / float64(len(fl))
+			c.Seen = float64(len(seen)) / float64(len(eps))
 		}
 	} else if done > 0 {
 		c.Seen = 1
@@ -385,7 +392,7 @@ func apiMe(w http.ResponseWriter, r *http.Request, c *Ctx) (any, error) {
 			}
 		}
 	}
-	return map[string]any{"id": c.U.ID, "name": c.U.Name, "admin": c.U.Admin, "audioPref": c.U.AudioPref, "subPref": c.U.SubPref, "device": c.D.Num, "deviceModel": c.D.Model,
+	return map[string]any{"id": c.U.ID, "name": c.U.Name, "admin": c.U.Admin, "owner": c.U.Owner, "audioPref": c.U.AudioPref, "subPref": c.U.SubPref, "device": c.D.Num, "deviceModel": c.D.Model,
 		"app": db.Config.Name, "version": version, "pending": pend, "review": rev, "libVer": strconv.FormatInt(db.libVer, 36)}, nil
 }
 
@@ -577,6 +584,8 @@ type Ep struct {
 	Missing bool    `json:"missing,omitempty"`
 	Path    string  `json:"path,omitempty"`
 	How     string  `json:"how,omitempty"`
+	Why     string  `json:"why,omitempty"`   // por qué no está disponible ahora
+	Where   string  `json:"where,omitempty"` // carpeta en la que está
 }
 
 type Track struct {
@@ -609,6 +618,10 @@ func apiTitle(w http.ResponseWriter, r *http.Request, c *Ctx) (any, error) {
 		return nil, apiErr{404, "none", "Ese título no está en la videoteca."}
 	}
 	prog := db.Progress[c.U.ID]
+	where := map[string]string{}
+	for _, f := range db.Config.Folders {
+		where[f.ID] = f.Name
+	}
 	eps := []Ep{}
 	for _, f := range fl {
 		e := Ep{File: f.ID, Season: f.Season, Episode: f.Episode, EpEnd: f.EpEnd, Name: f.EpName, Text: f.EpText, Still: f.Still, Dur: f.Duration, Size: f.Size, Audio: f.Audio, Subs: subTracks(f), Bad: f.Bad, Missing: f.Missing}
@@ -618,9 +631,17 @@ func apiTitle(w http.ResponseWriter, r *http.Request, c *Ctx) (any, error) {
 		if p := prog[f.ID]; p != nil {
 			e.Pos, e.Done = p.Pos, p.Done
 		}
+		e.Where = where[f.FolderID]
+		if f.Missing {
+			e.Why = db.whyMissing(f)
+		}
 		if c.U.Admin {
-			e.Path = f.Path
+			e.Path = f.shown()
 			switch {
+			case f.Node != "":
+				if n := db.node(f.Node); n != nil {
+					e.How = "Está en el ordenador «" + n.Name + "»"
+				}
 			case f.Bad != "" || f.Video == nil:
 			case canDirect(f, nil):
 				e.How = "Se emite tal cual"
@@ -920,7 +941,15 @@ func apiBeat(w http.ResponseWriter, r *http.Request, c *Ctx) (any, error) {
 	}
 	p.Beat, p.Used, p.Pos, p.Paused = time.Now(), time.Now(), in.Pos, in.Paused
 	fid, dur := p.File.ID, p.File.Duration
+	n, rid := p.node, p.rid
+	tell := n != nil && time.Since(p.told) > time.Minute
+	if tell {
+		p.told = time.Now()
+	}
 	p.Unlock()
+	if tell { // que el otro ordenador sepa que se sigue viendo y no se suspenda
+		go nodeCall(n, "POST", "/api/nodo/ver/"+rid+"/sigue", map[string]any{"pos": in.Pos, "paused": in.Paused}, nil, 10*time.Second)
+	}
 	if in.Pos > 5 && in.Pos <= dur+5 {
 		db.Lock()
 		m := progressOf(c.U.ID)
@@ -958,6 +987,10 @@ func adminRoutes(m *http.ServeMux) {
 	route(m, "GET /api/admin/browse", admin, adminBrowse)
 	route(m, "POST /api/admin/folders", admin, adminFolder)
 	route(m, "DELETE /api/admin/folders/{id}", admin, adminFolderDel)
+	route(m, "POST /api/admin/invite", admin, adminInvite)
+	route(m, "POST /api/admin/nodes", admin, adminNode)
+	route(m, "DELETE /api/admin/nodes/{id}", admin, adminNodeDel)
+	route(m, "POST /api/admin/share", admin, adminShare)
 	route(m, "POST /api/admin/scan", admin, func(w http.ResponseWriter, r *http.Request, c *Ctx) (any, error) {
 		db.Lock()
 		if r.URL.Query().Get("all") == "1" {
@@ -1013,6 +1046,7 @@ func adminState(w http.ResponseWriter, r *http.Request, c *Ctx) (any, error) {
 		ID      string    `json:"id"`
 		Name    string    `json:"name"`
 		Admin   bool      `json:"admin"`
+		Owner   bool      `json:"owner"`
 		Paused  bool      `json:"paused"`
 		Expired bool      `json:"expired"`
 		Limits  Limits    `json:"limits"`
@@ -1061,7 +1095,7 @@ func adminState(w http.ResponseWriter, r *http.Request, c *Ctx) (any, error) {
 	}
 	users := []userOut{}
 	for _, u := range db.Users {
-		o := userOut{ID: u.ID, Name: u.Name, Admin: u.Admin, Paused: u.Paused, Expired: expired(u), Limits: u.Limits, Created: u.Created, Devices: []devOut{}}
+		o := userOut{ID: u.ID, Name: u.Name, Admin: u.Admin, Owner: u.Owner, Paused: u.Paused, Expired: expired(u), Limits: u.Limits, Created: u.Created, Devices: []devOut{}}
 		for _, d := range db.Devices {
 			if d.UserID == u.ID {
 				o.Devices = append(o.Devices, devOut{*d, watch[d.ID], sess[d.ID]})
@@ -1079,6 +1113,9 @@ func adminState(w http.ResponseWriter, r *http.Request, c *Ctx) (any, error) {
 		users = append(users, o)
 	}
 	sort.Slice(users, func(i, j int) bool {
+		if users[i].Owner != users[j].Owner {
+			return users[i].Owner
+		}
 		if users[i].Admin != users[j].Admin {
 			return users[i].Admin
 		}
@@ -1112,7 +1149,7 @@ func adminState(w http.ResponseWriter, r *http.Request, c *Ctx) (any, error) {
 	bads := []badOut{}
 	for _, f := range db.Files {
 		if f.Bad != "" {
-			bads = append(bads, badOut{f.Path, f.Bad})
+			bads = append(bads, badOut{f.shown(), f.Bad})
 		}
 	}
 	sort.Slice(bads, func(i, j int) bool { return bads[i].Path < bads[j].Path })
@@ -1134,7 +1171,7 @@ func adminState(w http.ResponseWriter, r *http.Request, c *Ctx) (any, error) {
 	}
 	return map[string]any{"now": now, "users": users, "folders": folders, "scan": st, "bad": bads, "review": review, "events": ev,
 		"settings": map[string]any{"name": db.Config.Name, "tmdb": key, "remoteQuality": db.Config.RemoteQuality, "autostart": autostart(), "encoder": encoder.Label, "ffmpeg": ffmpegBin != "", "data": db.dir},
-		"urls":     localURLs()}, nil
+		"urls":     localURLs(), "nodes": nodesOut(), "share": map[string]any{"on": db.Config.ShareCode != "", "code": db.Config.ShareCode, "host": hostName()}}, nil
 }
 
 func adminBrowse(w http.ResponseWriter, r *http.Request, c *Ctx) (any, error) {
@@ -1169,72 +1206,142 @@ func adminBrowse(w http.ResponseWriter, r *http.Request, c *Ctx) (any, error) {
 }
 
 func adminFolder(w http.ResponseWriter, r *http.Request, c *Ctx) (any, error) {
-	var in Folder
+	var in struct {
+		Folder
+		Paths []string `json:"paths"`
+	}
 	if err := body(r, &in); err != nil {
 		return nil, err
 	}
 	if in.Kind != "movies" && in.Kind != "shows" && in.Kind != "other" {
 		in.Kind = "auto"
 	}
-	db.Lock()
+	type fail struct {
+		Path  string `json:"path"`
+		Error string `json:"error"`
+	}
+	fails := []fail{}
+	added := 0
 	if in.ID != "" {
+		db.Lock()
 		for _, f := range db.Config.Folders {
-			if f.ID == in.ID {
-				f.Name = clip(in.Name, 40)
-				if f.Kind != in.Kind { // se vuelve a colocar todo con el tipo nuevo
-					f.Kind = in.Kind
-					for id, x := range db.Files {
-						if x.FolderID == f.ID {
-							delete(db.Files, id)
-						}
+			if f.ID != in.ID || f.Node != "" {
+				continue
+			}
+			if n := clip(in.Name, 40); n != "" {
+				f.Name = n
+			}
+			if f.Kind != in.Kind { // se vuelve a colocar todo con el tipo nuevo
+				f.Kind = in.Kind
+				for id, x := range db.Files {
+					if x.FolderID == f.ID {
+						delete(db.Files, id)
 					}
 				}
 			}
 		}
+		db.touchMain()
+		db.touchLib()
+		db.Unlock()
 	} else {
-		in.Path = filepath.Clean(strings.Trim(strings.TrimSpace(in.Path), `"`))
-		st, err := os.Stat(in.Path)
-		if err != nil || !st.IsDir() || !filepath.IsAbs(in.Path) {
-			db.Unlock()
-			return nil, bad("dir", "Esa carpeta no existe en el ordenador.")
+		if in.Path != "" {
+			in.Paths = append(in.Paths, in.Path)
 		}
-		for _, f := range db.Config.Folders {
-			if strings.EqualFold(f.Path, in.Path) {
-				db.Unlock()
-				return nil, bad("dup", "Esa carpeta ya está añadida.")
+		for _, p := range in.Paths {
+			p = strings.Trim(strings.TrimSpace(p), `"`)
+			if p == "" {
+				continue
 			}
-			a, b := strings.ToLower(f.Path)+string(filepath.Separator), strings.ToLower(in.Path)+string(filepath.Separator)
-			if strings.HasPrefix(a, b) || strings.HasPrefix(b, a) {
-				db.Unlock()
-				return nil, bad("dup", "Esa carpeta está dentro de otra ya añadida, o al revés: «"+f.Path+"».")
+			if err := addFolder(filepath.Clean(p), in.Name, in.Kind); err != nil {
+				fails = append(fails, fail{p, err.Error()})
+			} else {
+				added++
 			}
 		}
-		in.ID = newID(4)
-		in.Name = clip(in.Name, 40)
-		if in.Name == "" {
-			in.Name = filepath.Base(in.Path)
+		if added == 0 {
+			if len(fails) == 1 {
+				return nil, bad("dir", fails[0].Error)
+			}
+			if len(fails) == 0 {
+				return nil, bad("dir", "Elige al menos una carpeta.")
+			}
 		}
-		db.Config.Folders = append(db.Config.Folders, &in)
 	}
+	if added > 0 || in.ID != "" {
+		startScan()
+	}
+	return map[string]any{"ok": true, "added": added, "fails": fails}, nil
+}
+
+// addFolder comprueba la carpeta y la añade. Puede tardar si está en red, así que mira el disco sin el cerrojo.
+func addFolder(p, name, kind string) error {
+	red := strings.HasPrefix(p, `\\`)
+	if !filepath.IsAbs(p) {
+		return errors.New("Escribe la ruta entera, por ejemplo D:\\Pelis.")
+	}
+	if st, err := os.Stat(p); err != nil || !st.IsDir() {
+		if red {
+			return errors.New("No se puede abrir esa carpeta de red. Comprueba que el otro ordenador está encendido y que puedes abrirla desde el Explorador de Windows.")
+		}
+		return errors.New("Esa carpeta no existe en este ordenador.")
+	}
+	vol := volumeID(p)
+	sep := string(filepath.Separator)
+	low := func(s string) string { return strings.TrimSuffix(strings.ToLower(s), sep) + sep }
+	db.Lock()
+	defer db.Unlock()
+	for _, f := range db.Config.Folders {
+		if f.Node != "" {
+			continue
+		}
+		a, b := low(f.Path), low(p)
+		switch {
+		case a == b:
+			return errors.New("Esa carpeta ya está añadida.")
+		case strings.HasPrefix(b, a):
+			return errors.New("Ya se está leyendo, porque está dentro de «" + f.Path + "».")
+		case strings.HasPrefix(a, b):
+			return errors.New("Contiene otra carpeta ya añadida, «" + f.Path + "». Quita antes esa.")
+		}
+	}
+	if name = clip(name, 40); name == "" {
+		name = strings.Trim(filepath.Base(p), `\/`)
+		if name == "" || name == "." { // un disco entero
+			name = "Disco " + strings.TrimSuffix(p, sep)
+		}
+	}
+	db.Config.Folders = append(db.Config.Folders, &Folder{ID: newID(4), Path: p, Name: name, Kind: kind, Vol: vol})
 	db.touchMain()
 	db.touchLib()
-	db.Unlock()
-	startScan()
-	return map[string]any{"ok": true}, nil
+	return nil
 }
 
 func adminFolderDel(w http.ResponseWriter, r *http.Request, c *Ctx) (any, error) {
 	id := r.PathValue("id")
 	db.Lock()
+	dropFolders(func(f *Folder) bool { return f.ID == id && f.Node == "" })
+	db.Unlock()
+	pruneTitles()
+	return map[string]any{"ok": true}, nil
+}
+
+// dropFolders quita carpetas y sus archivos de la videoteca. Con el cerrojo de escritura cogido.
+func dropFolders(match func(*Folder) bool) {
+	gone := map[string]bool{}
 	var l []*Folder
 	for _, f := range db.Config.Folders {
-		if f.ID != id {
+		if match(f) {
+			gone[f.ID] = true
+		} else {
 			l = append(l, f)
 		}
 	}
+	if len(gone) == 0 {
+		return
+	}
 	db.Config.Folders = l
 	for k, f := range db.Files {
-		if f.FolderID == id {
+		if gone[f.FolderID] {
 			delete(db.Files, k)
 		}
 	}
@@ -1245,7 +1352,7 @@ func adminFolderDel(w http.ResponseWriter, r *http.Request, c *Ctx) (any, error)
 		}
 		keep := []string{}
 		for _, x := range u.Limits.Folders {
-			if x != id {
+			if !gone[x] {
 				keep = append(keep, x)
 			}
 		}
@@ -1256,9 +1363,6 @@ func adminFolderDel(w http.ResponseWriter, r *http.Request, c *Ctx) (any, error)
 	}
 	db.touchMain()
 	db.touchLib()
-	db.Unlock()
-	pruneTitles()
-	return map[string]any{"ok": true}, nil
 }
 
 func adminUser(w http.ResponseWriter, r *http.Request, c *Ctx) (any, error) {
@@ -1267,6 +1371,7 @@ func adminUser(w http.ResponseWriter, r *http.Request, c *Ctx) (any, error) {
 		Name   string `json:"name"`
 		Pass   string `json:"pass"`
 		Paused bool   `json:"paused"`
+		Admin  *bool  `json:"admin"` // solo lo cambia el administrador principal
 		Limits Limits `json:"limits"`
 	}
 	if err := body(r, &in); err != nil {
@@ -1283,10 +1388,36 @@ func adminUser(w http.ResponseWriter, r *http.Request, c *Ctx) (any, error) {
 			return nil, bad("until", "La fecha de caducidad no es válida.")
 		}
 	}
+	db.RLock()
+	var old User
+	if u := db.Users[in.ID]; u != nil {
+		old = *u
+	}
+	db.RUnlock()
+	toAdmin := old.Admin
+	if in.Admin != nil && *in.Admin != old.Admin {
+		if !c.U.Owner {
+			return nil, apiErr{403, "owner", "Solo el administrador principal puede nombrar o quitar administradores."}
+		}
+		if old.Owner {
+			return nil, bad("owner", "El administrador principal no puede dejar de serlo.")
+		}
+		toAdmin = *in.Admin
+	}
+	if old.Admin && old.ID != c.U.ID && !c.U.Owner {
+		return nil, apiErr{403, "owner", "Solo el administrador principal puede cambiar la cuenta de otro administrador."}
+	}
+	// Sin contraseña, la pone la propia persona con un enlace. Al nombrar administrador también, porque la
+	// que tenía puede ser más corta de lo que se pide a quien lo controla todo.
+	byLink := in.Pass == "" && (in.ID == "" || toAdmin && !old.Admin)
 	var salt, hash string
-	if in.Pass != "" || in.ID == "" {
+	if byLink {
+		t := &User{}
+		t.setPass(newID(24))
+		salt, hash = t.Salt, t.Hash
+	} else if in.Pass != "" {
 		need := 6
-		if in.ID == c.U.ID {
+		if toAdmin {
 			need = 8
 		}
 		if utf8.RuneCountInString(in.Pass) < need {
@@ -1311,7 +1442,22 @@ func adminUser(w http.ResponseWriter, r *http.Request, c *Ctx) (any, error) {
 		return nil, apiErr{404, "none", "Ese usuario ya no existe."}
 	}
 	u.Name = in.Name
-	if !u.Admin {
+	if toAdmin != u.Admin {
+		u.Admin = toAdmin
+		what := "nombró administrador a " + u.Name
+		if !toAdmin {
+			what = "quitó de administrador a " + u.Name
+		}
+		db.event(c.U.Name, devName(&c.D), what, c.IP)
+	}
+	if u.Admin {
+		u.Paused = false
+		for _, d := range db.Devices {
+			if d.UserID == u.ID {
+				d.Approved = true
+			}
+		}
+	} else {
 		wasApprove := u.Limits.Approve
 		u.Paused, u.Limits = in.Paused, in.Limits
 		if wasApprove && !in.Limits.Approve { // ya no hace falta permiso: entran los que esperaban
@@ -1327,6 +1473,15 @@ func adminUser(w http.ResponseWriter, r *http.Request, c *Ctx) (any, error) {
 		if in.ID != "" { // contraseña nueva: hay que volver a entrar en todos los dispositivos
 			dropSessions(func(s *Session) bool { return s.UserID == u.ID && s.Token != c.Token })
 		}
+		for k, v := range db.Invites { // el enlace que tuviera ya no hace falta
+			if v.UserID == u.ID {
+				delete(db.Invites, k)
+			}
+		}
+	}
+	out := map[string]any{"ok": true, "id": u.ID}
+	if byLink {
+		out["invite"] = newInvite(u.ID)
 	}
 	db.touchMain()
 	uid, paused := u.ID, u.Paused
@@ -1335,14 +1490,34 @@ func adminUser(w http.ResponseWriter, r *http.Request, c *Ctx) (any, error) {
 			stopPlays(func(p *Play) bool { return p.UserID == uid && p.Token != c.Token })
 		}
 	}()
-	return map[string]any{"ok": true, "id": u.ID}, nil
+	return out, nil
+}
+
+func adminInvite(w http.ResponseWriter, r *http.Request, c *Ctx) (any, error) {
+	var in struct {
+		User string `json:"user"`
+	}
+	if err := body(r, &in); err != nil {
+		return nil, err
+	}
+	db.Lock()
+	defer db.Unlock()
+	u := db.Users[in.User]
+	if u == nil {
+		return nil, apiErr{404, "none", "Ese usuario ya no existe."}
+	}
+	if u.ID == c.U.ID || u.Owner || u.Admin && !c.U.Owner {
+		return nil, apiErr{403, "owner", "No puedes crear un enlace para esa cuenta."}
+	}
+	db.event(c.U.Name, devName(&c.D), "creó un enlace de invitación para "+u.Name, c.IP)
+	return map[string]any{"invite": newInvite(u.ID)}, nil
 }
 
 func adminUserDel(w http.ResponseWriter, r *http.Request, c *Ctx) (any, error) {
 	id := r.PathValue("id")
 	db.Lock()
 	u := db.Users[id]
-	if u == nil || u.Admin {
+	if u == nil || u.Owner || u.ID == c.U.ID || u.Admin && !c.U.Owner {
 		db.Unlock()
 		return nil, bad("admin", "Ese usuario no se puede borrar.")
 	}
@@ -1353,12 +1528,25 @@ func adminUserDel(w http.ResponseWriter, r *http.Request, c *Ctx) (any, error) {
 		}
 	}
 	dropSessions(func(s *Session) bool { return s.UserID == id })
+	for k, v := range db.Invites {
+		if v.UserID == id {
+			delete(db.Invites, k)
+		}
+	}
 	delete(db.Progress, id)
 	delete(db.List, id)
 	db.touchUse()
 	db.Unlock()
 	stopPlays(func(p *Play) bool { return p.UserID == id })
 	return map[string]any{"ok": true}, nil
+}
+
+// mayTouch: los dispositivos de un administrador solo los tocan él y el principal. Con el cerrojo cogido.
+func mayTouch(c *Ctx, d *Device) error {
+	if u := db.Users[d.UserID]; u != nil && u.Admin && u.ID != c.U.ID && !c.U.Owner {
+		return apiErr{403, "owner", "Solo el administrador principal puede cambiar los dispositivos de otro administrador."}
+	}
+	return nil
 }
 
 func adminDevice(w http.ResponseWriter, r *http.Request, c *Ctx) (any, error) {
@@ -1376,6 +1564,10 @@ func adminDevice(w http.ResponseWriter, r *http.Request, c *Ctx) (any, error) {
 	if d == nil {
 		db.Unlock()
 		return nil, apiErr{404, "none", "Ese dispositivo ya no existe."}
+	}
+	if err := mayTouch(c, d); err != nil {
+		db.Unlock()
+		return nil, err
 	}
 	if in.Name != nil {
 		d.Name = clip(*in.Name, 40)
@@ -1405,6 +1597,12 @@ func adminDeviceDel(w http.ResponseWriter, r *http.Request, c *Ctx) (any, error)
 		return nil, bad("self", "No puedes quitar el dispositivo que estás usando.")
 	}
 	db.Lock()
+	if d := db.Devices[id]; d != nil {
+		if err := mayTouch(c, d); err != nil {
+			db.Unlock()
+			return nil, err
+		}
+	}
 	delete(db.Devices, id)
 	dropSessions(func(s *Session) bool { return s.DeviceID == id })
 	db.Unlock()

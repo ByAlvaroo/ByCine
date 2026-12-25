@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
-	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -92,6 +91,8 @@ type found struct {
 	folder    Folder
 	size      int64
 	mtime     int64
+	base      string // nombre de la carpeta importada
+	remote    *File  // ya analizado, si viene de otro ordenador
 }
 
 func skipDir(n string) bool {
@@ -99,6 +100,9 @@ func skipDir(n string) bool {
 }
 
 func runScan() error {
+	setStep("Buscando vídeos", 0)
+	fixVolumes()
+	fromNodes := syncNodes()
 	db.RLock()
 	folders := make([]Folder, 0)
 	for _, f := range db.Config.Folders {
@@ -106,12 +110,25 @@ func runScan() error {
 	}
 	db.RUnlock()
 
-	setStep("Buscando vídeos", 0)
 	files := map[string]found{}
 	online := map[string]bool{}
 	var offline []string
 	for _, fo := range folders {
-		if st, err := os.Stat(fo.Path); err != nil || !st.IsDir() {
+		if fo.Node != "" {
+			l, ok := fromNodes[fo.ID]
+			if !ok {
+				offline = append(offline, fo.ID)
+				continue
+			}
+			online[fo.ID] = true
+			for _, x := range l {
+				x.folder = fo
+				files[x.path] = x
+				tick(filepath.Base(x.rel))
+			}
+			continue
+		}
+		if !folderHere(fo) {
 			offline = append(offline, fo.ID)
 			continue
 		}
@@ -141,7 +158,7 @@ func runScan() error {
 			}
 			rel, _ := filepath.Rel(fo.Path, p)
 			if _, dup := files[p]; !dup {
-				files[p] = found{p, rel, fo, info.Size(), info.ModTime().Unix()}
+				files[p] = found{path: p, rel: rel, folder: fo, size: info.Size(), mtime: info.ModTime().Unix(), base: filepath.Base(fo.Path)}
 				tick(d.Name())
 			}
 			return nil
@@ -166,8 +183,8 @@ func runScan() error {
 			continue
 		}
 		byPath[f.Path] = f
-		if _, ok := files[f.Path]; ok {
-			f.Missing = false
+		if x, ok := files[f.Path]; ok {
+			f.Missing = x.remote != nil && x.remote.Missing
 		} else if online[f.FolderID] {
 			gone = append(gone, f)
 		} else {
@@ -176,7 +193,14 @@ func runScan() error {
 	}
 	var todo []found
 	for p, x := range files {
-		if f := byPath[p]; f == nil || f.Size != x.size || f.MTime != x.mtime || f.Bad != "" {
+		f := byPath[p]
+		if x.remote != nil {
+			if f == nil || f.Size != x.size || f.MTime != x.mtime || f.Bad != x.remote.Bad || f.FolderID != x.folder.ID || f.Show != x.remote.Show || len(f.Subs) != len(x.remote.Subs) {
+				todo = append(todo, x)
+			}
+			continue
+		}
+		if f == nil || f.Size != x.size || f.MTime != x.mtime || f.Bad != "" {
 			todo = append(todo, x)
 		}
 	}
@@ -184,7 +208,7 @@ func runScan() error {
 	for _, g := range gone { // ¿solo ha cambiado de sitio o de nombre?
 		moved := false
 		for i, x := range todo {
-			if x.size == g.Size && x.mtime == g.MTime && byPath[x.path] == nil {
+			if x.remote == nil && g.Node == "" && x.size == g.Size && x.mtime == g.MTime && byPath[x.path] == nil {
 				g.Path, g.FolderID, g.Missing = x.path, x.folder.ID, false
 				placeFile(g, x)
 				todo = append(todo[:i], todo[i+1:]...)
@@ -218,9 +242,16 @@ func runScan() error {
 					f.ID, f.Added, f.TitleID = old.ID, old.Added, old.TitleID
 				}
 				db.RUnlock()
+				if x.remote != nil {
+					cp := *x.remote
+					cp.ID, cp.Added, cp.TitleID = f.ID, f.Added, f.TitleID
+					f = &cp
+				}
 				f.Path, f.FolderID, f.Size, f.MTime = x.path, x.folder.ID, x.size, x.mtime
-				if err := probe(f); err != nil {
-					f.Bad = err.Error()
+				if x.remote == nil {
+					if err := probe(f); err != nil {
+						f.Bad = err.Error()
+					}
 				}
 				db.Lock()
 				if byPath[x.path] == nil {
@@ -232,7 +263,7 @@ func runScan() error {
 				placeFile(f, x)
 				db.touchLib()
 				db.Unlock()
-				tick(filepath.Base(x.path))
+				tick(filepath.Base(x.rel))
 			}
 		}()
 	}
@@ -288,9 +319,9 @@ func yearKey(g Guess) int {
 
 // placeFile asigna el archivo a su título. Con el cerrojo de escritura cogido.
 func placeFile(f *File, x found) {
-	g := guess(x.rel, filepath.Base(x.folder.Path), x.folder.Kind)
+	g := guess(x.rel, x.base, x.folder.Kind)
 	if g.Name == "" {
-		g.Name = strings.TrimSuffix(filepath.Base(x.path), filepath.Ext(x.path))
+		g.Name = strings.TrimSuffix(filepath.Base(x.rel), filepath.Ext(x.rel))
 	}
 	key := titleKey(g)
 	if g.Kind == "video" { // cada vídeo suelto es su propio título
@@ -339,7 +370,7 @@ func numberLoose() {
 		}
 	}
 	for k, l := range loose {
-		sort.Slice(l, func(i, j int) bool { return norm(l[i].Path) < norm(l[j].Path) })
+		sort.Slice(l, func(i, j int) bool { return norm(l[i].shown()) < norm(l[j].shown()) })
 		for i, f := range l {
 			f.Episode = top[k] + i + 1
 		}
@@ -503,7 +534,7 @@ func fetchEpisodes(key, titleID string) {
 func scanLoop() {
 	for {
 		db.RLock()
-		n := len(db.Config.Folders)
+		n := len(db.Config.Folders) + len(db.Config.Nodes)
 		db.RUnlock()
 		if n > 0 {
 			startScan()

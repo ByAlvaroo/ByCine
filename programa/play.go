@@ -44,7 +44,10 @@ type Play struct {
 	dir  string
 	proc *segProc
 	runs int
-	soft bool // la gráfica ha fallado: se convierte con el procesador
+	node *Node     // el vídeo lo emite otro ordenador y este solo lo reenvía
+	rid  string    // identificador de la reproducción en ese ordenador
+	told time.Time // última vez que se le avisó de que se sigue viendo
+	soft bool      // la gráfica ha fallado: se convierte con el procesador
 }
 
 type segProc struct {
@@ -92,7 +95,12 @@ func (p *Play) close() {
 	}
 	d := p.dir
 	p.dir = ""
+	n, rid := p.node, p.rid
+	p.rid = ""
 	p.Unlock()
+	if n != nil && rid != "" {
+		go nodeCall(n, "POST", "/api/nodo/ver/"+rid+"/parar", struct{}{}, nil, 6*time.Second)
+	}
 	if d != "" {
 		go func() {
 			time.Sleep(500 * time.Millisecond)
@@ -236,9 +244,23 @@ func pickAudio(f *File, want int, pref string) int {
 	return best
 }
 
-func startPlay(c *Ctx, f File, t Title, audio, quality int, caps map[string]bool) (*Play, []Choice, error) {
+// planOpts es lo que hay que saber para decidir cómo emitir un archivo.
+type planOpts struct {
+	Audio     int             `json:"audio"`
+	Quality   int             `json:"quality"`
+	Caps      map[string]bool `json:"caps"`
+	MaxQ      int             `json:"maxQ"`
+	Remote    bool            `json:"remote"`
+	RemoteQ   int             `json:"remoteQ"`
+	AudioPref string          `json:"audioPref"`
+}
+
+// plan prepara la reproducción de un archivo de este ordenador, sin mirar quién la pide.
+func plan(f File, o planOpts) (*Play, []Choice, error) {
 	if f.Missing {
-		return nil, nil, bad("missing", "El disco donde está este vídeo no está conectado al ordenador.")
+		db.RLock()
+		defer db.RUnlock()
+		return nil, nil, bad("missing", db.whyMissing(&f))
 	}
 	if _, err := os.Stat(f.Path); err != nil {
 		return nil, nil, bad("missing", "Este vídeo ya no está en su carpeta.")
@@ -246,25 +268,18 @@ func startPlay(c *Ctx, f File, t Title, audio, quality int, caps map[string]bool
 	if f.Bad != "" || f.Video == nil {
 		return nil, nil, bad("bad", "Este vídeo no se puede reproducir: "+f.Bad)
 	}
-	maxQ := 0
-	if !c.U.Admin {
-		maxQ = c.U.Limits.MaxQuality
-	}
-	qs := qualities(&f, maxQ, caps)
+	qs := qualities(&f, o.MaxQ, o.Caps)
 	q := -1
-	if quality >= 0 {
+	if o.Quality >= 0 {
 		for _, x := range qs {
-			if x.Value == quality {
-				q = quality
+			if x.Value == o.Quality {
+				q = o.Quality
 			}
 		}
 	}
 	if q < 0 { // automática: la mejor en casa, la que diga el administrador fuera
 		q = qs[0].Value
-		db.RLock()
-		rq := db.Config.RemoteQuality
-		db.RUnlock()
-		if c.Remote && rq > 0 && (q == 0 && resOf(f.Video) > rq || q > rq) {
+		if rq := o.RemoteQ; o.Remote && rq > 0 && (q == 0 && resOf(f.Video) > rq || q > rq) {
 			for _, x := range qs {
 				if x.Value > 0 && x.Value <= rq {
 					q = x.Value
@@ -273,14 +288,10 @@ func startPlay(c *Ctx, f File, t Title, audio, quality int, caps map[string]bool
 			}
 		}
 	}
-	ai := pickAudio(&f, audio, c.U.AudioPref)
-	p := &Play{ID: newID(16), UserID: c.U.ID, User: c.U.Name, DeviceID: c.D.ID, Token: c.Token, File: f, Title: t.Name, Quality: q, AudioIdx: ai, Remote: c.Remote,
-		Started: time.Now(), Beat: time.Now(), Used: time.Now()}
-	if t.Kind == "show" {
-		p.Sub = fmt.Sprintf("%dx%02d", f.Season, f.Episode)
-	}
+	ai := pickAudio(&f, o.Audio, o.AudioPref)
+	p := &Play{ID: newID(16), File: f, Quality: q, AudioIdx: ai, Remote: o.Remote, Started: time.Now(), Beat: time.Now(), Used: time.Now()}
 	switch {
-	case q == 0 && canDirect(&f, caps) && ai <= 0:
+	case q == 0 && canDirect(&f, o.Caps) && ai <= 0:
 		p.Mode = "direct"
 	case q == 0 && canCopy(&f):
 		p.Mode = "copy"
@@ -308,6 +319,32 @@ func startPlay(c *Ctx, f File, t Title, audio, quality int, caps map[string]bool
 		}
 		p.dir = d
 	}
+	return p, qs, nil
+}
+
+func startPlay(c *Ctx, f File, t Title, audio, quality int, caps map[string]bool) (*Play, []Choice, error) {
+	o := planOpts{Audio: audio, Quality: quality, Caps: caps, Remote: c.Remote, AudioPref: c.U.AudioPref}
+	if !c.U.Admin {
+		o.MaxQ = c.U.Limits.MaxQuality
+	}
+	db.RLock()
+	o.RemoteQ = db.Config.RemoteQuality
+	db.RUnlock()
+	var p *Play
+	var qs []Choice
+	var err error
+	if f.Node != "" {
+		p, qs, err = nodePlan(f, o)
+	} else {
+		p, qs, err = plan(f, o)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	p.UserID, p.User, p.DeviceID, p.Token, p.Title = c.U.ID, c.U.Name, c.D.ID, c.Token, t.Name
+	if t.Kind == "show" {
+		p.Sub = fmt.Sprintf("%dx%02d", f.Season, f.Episode)
+	}
 
 	plays.Lock()
 	defer plays.Unlock()
@@ -332,9 +369,7 @@ func startPlay(c *Ctx, f File, t Title, audio, quality int, caps map[string]bool
 		go x.close()
 	}
 	if m := c.U.Limits.MaxScreens; m > 0 && n >= m && !c.U.Admin {
-		if p.dir != "" {
-			os.RemoveAll(p.dir)
-		}
+		go p.close()
 		s := "Ya hay una pantalla usando esta cuenta."
 		if m > 1 {
 			s = fmt.Sprintf("Ya hay %d pantallas usando esta cuenta.", n)
@@ -572,7 +607,7 @@ func handleMedia(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	db.RLock()
-	alive := db.Sessions[p.Token] != nil
+	alive := db.Sessions[p.Token] != nil || p.Token == nodeToken
 	db.RUnlock()
 	p.Lock()
 	killed := p.Killed
@@ -584,6 +619,10 @@ func handleMedia(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	name := r.PathValue("name")
+	if p.node != nil {
+		nodeProxy(w, r, p, name)
+		return
+	}
 	switch {
 	case name == "video" && p.Mode == "direct":
 		f, err := os.Open(p.File.Path)

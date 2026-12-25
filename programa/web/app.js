@@ -1,4 +1,4 @@
-import { S, h, vaciar, icono, api, aviso, intenta, ventana, norma, duracion, reloj, peso, plural, idioma, resol, guarda, lee, foto, srcCartel, srcFondo, img, equipoFino, instalada, esApple } from './nucleo.js';
+import { S, h, vaciar, icono, api, aviso, intenta, ventana, norma, duracion, reloj, peso, plural, idioma, resol, guarda, lee, foto, srcCartel, srcFondo, img, equipoFino, instalada, esApple, inst } from './nucleo.js';
 import { reproducir, cerrarRepro } from './reproductor.js';
 import * as A from './admin.js';
 
@@ -11,6 +11,7 @@ export let ficha = id => S.cat?.find(c => c.id === id);
 async function arranca() {
   try { S.boot = await api('/api/boot'); } catch (e) { return sinConexion(); }
   document.title = S.boot.name;
+  if (location.pathname === '/entrar') { if (location.hash.length > 20) return invitacion(location.hash.slice(1)); history.replaceState(null, '', '/'); }
   if (S.boot.setup) return S.boot.local ? primeraVez() : puerta(h('p', null, `${S.boot.name} todavía no está listo. El administrador tiene que crear su cuenta en el ordenador.`));
   try { S.me = await api('/api/me'); } catch (e) { return e.code === 'red' ? sinConexion() : undefined; }
   entra();
@@ -74,7 +75,31 @@ function entrada(msg) {
       catch (x) { err.textContent = x.message; bot.disabled = false; }
     }
   }, campo('Usuario', { name: 'n', required: true, autocomplete: 'username', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false' }), campo('Contraseña', { name: 'p', type: 'password', required: true, autocomplete: 'current-password' }), err, bot),
-    !instalada() && /Mobi|Android|iPhone|iPad|Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 0 && h('details.instalar', null, h('summary', null, 'Instálala antes de entrar'), pasosInstalar()));
+    !instalada() && /Mobi|Android|iPhone|iPad|Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 0 && h('details.instalar', null, h('summary', null, 'Instálala antes de entrar'), instalar()));
+}
+
+async function invitacion(token) {
+  let de;
+  try { de = await api('/api/invite', { token }); }
+  catch (e) { return e.code === 'red' ? sinConexion() : puerta(h('p.grande', null, 'No se puede usar este enlace'), h('p', null, e.message), h('a.boton', { href: '/', onclick: e => { e.preventDefault(); location.replace('/'); } }, 'Ya tengo cuenta')); }
+  const err = h('p.error', { role: 'alert' }), b = h('button.boton.principal', null, 'Entrar');
+  puerta(h('p.grande', null, `Hola, ${de.name}`), h('p', null, 'Elige tu contraseña y ya puedes entrar.'), h('form', {
+    onsubmit: async e => {
+      e.preventDefault(); const f = e.target; err.textContent = ''; b.disabled = true;
+      try { await api('/api/invite', { token, pass: f.p.value, device: await equipoFino() }); history.replaceState(null, '', '/'); bienvenida(de.name); }
+      catch (x) { err.textContent = x.message; b.disabled = false; }
+    }
+  }, h('input', { type: 'text', name: 'n', value: de.name, autocomplete: 'username', hidden: true, readonly: true }), campo('Tu contraseña', { name: 'p', type: 'password', required: true, minlength: de.min, autocomplete: 'new-password' }, `${de.min} caracteres o más. Apúntala: te la pedirá en cada aparato nuevo.`), err, b));
+}
+function bienvenida(nombre) {
+  puerta(h('p.grande', null, 'Ya estás dentro'), h('p', null, 'Tu usuario es ', h('strong', null, nombre), '. Si quieres tenerla como una app más, instálala ahora.'), !instalada() && instalar(),
+    h('button.boton', { onclick: () => location.replace('/') }, 'Empezar a ver'));
+}
+export function instalar() {
+  const c = h('div.instala');
+  const pon = () => vaciar(c, inst.ev ? h('button.boton.principal', { type: 'button', onclick: async () => { const e = inst.ev; inst.ev = null; await e.prompt(); const r = await e.userChoice.catch(() => ({})); vaciar(c, h('p', null, r.outcome === 'accepted' ? 'Instalada. Ya tienes el icono con tus otras apps.' : 'No se ha instalado. Puedes hacerlo cuando quieras desde Ajustes.')); } }, 'Instalar la app') : pasosInstalar());
+  pon(); addEventListener('instalable', pon, { once: true });
+  return c;
 }
 export function pasosInstalar() {
   return esApple()
@@ -317,7 +342,7 @@ async function titulo(id) {
 
   let cuerpo;
   if (serie) cuerpo = capitulos(t, toca, repon);
-  else if (t.files.length > 1) cuerpo = h('section.bloque', null, h('h2', null, 'Versiones'), h('div.versiones', null, t.files.map(f => h('button.version', { disabled: !!(f.bad || f.missing), onclick: () => reproducir(f.file) }, icono('play'), h('span', null, f.bad ? 'No se puede leer' : [resol(f.res) + (f.hdr ? ' HDR' : ''), audios(f), peso(f.size)].join(', '))))));
+  else if (t.files.length > 1) cuerpo = h('section.bloque', null, h('h2', null, 'Versiones'), h('div.versiones', null, t.files.map(f => h('button.version', { disabled: !!(f.bad || f.missing), onclick: () => reproducir(f.file) }, icono('play'), h('span', null, f.bad ? 'No se puede leer' : [resol(f.res) + (f.hdr ? ' HDR' : ''), audios(f), peso(f.size), f.where].filter(Boolean).join(', '))))));
 
   const filaDet = (k, v) => v && h('div', null, h('dt', null, k), h('dd', null, v));
   const lis = l => [...new Set(l.filter(Boolean))].join(', ');
@@ -326,7 +351,7 @@ async function titulo(id) {
       h('div.dentro', null, h('div.cartelon', null, cartel(c)), h('div.info', null,
         h('h1.titular', { class: talla(c.name) }, c.name), t.tagline && h('p.lema', null, t.tagline),
         h('ul.datos', null, c.age >= 0 && h('li.edad', { class: 'e' + (c.age >= 18 ? 18 : c.age >= 16 ? 16 : c.age >= 12 ? 12 : c.age >= 7 ? 7 : 0), title: c.age ? `Para mayores de ${c.age} años` : 'Para todos los públicos' }, c.age ? c.age : 'TP'), datos.map(d => h('li', null, d)), c.rating > 0 && h('li.nota', { title: 'Nota media en TMDB' }, c.rating.toFixed(1).replace('.', ','))),
-        malo && h('p.error', null, toca.missing ? 'El disco donde está este vídeo no está conectado al ordenador.' : `Este archivo no se puede reproducir: ${toca.bad}`),
+        malo && h('p.error', null, toca.missing ? toca.why : `Este archivo no se puede reproducir: ${toca.bad}`),
         h('div.botones', null, bVer, bLista, bVista, S.me.admin && h('button.boton', { onclick: () => A.editar(t, repon) }, icono('editar'), 'Editar ficha')),
         sig?.pos > 0 && h('p.queda', null, barra(sig.pos, toca.dur), `Quedan ${duracion(Math.round((toca.dur - sig.pos) / 60))}`),
         t.overview ? h('p.sinopsis', null, t.overview) : S.me.admin && c.kind !== 'video' && h('p.sinopsis.suave', null, 'Sin sinopsis. Búscala o escríbela tú desde «Editar ficha».')))),
@@ -347,14 +372,14 @@ function capitulos(t, toca, repon) {
   const lista = h('ol.capitulos'), chips = h('div.chips', { role: 'group', 'aria-label': 'Temporadas' }), nota = h('p.suave.nota-temp');
   const pon = () => {
     chips.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.t === act));
-    const de = t.files.filter(f => f.season === act);
+    const de = t.files.filter((f, i, l) => f.season === act && l.findIndex(x => x.season === f.season && x.episode === f.episode) === i);
     nota.textContent = t.seasons?.[act]?.overview || ''; nota.hidden = !nota.textContent;
     const todo = de.every(f => f.done);
     vaciar(marcar, icono('ojo'), todo ? 'Quitar marca de vista' : 'Marcar temporada como vista');
     marcar.onclick = intenta(async () => { await api('/api/seen', { title: t.card.id, season: act, on: !todo }); await catalogo(); repon(); });
     vaciar(lista, de.map(f => h('li', { class: f.done ? 'hecho' : '' }, h('button.capitulo', { title: f.path, disabled: !!(f.bad || f.missing), onclick: () => reproducir(f.file) },
       h('span.foto', null, img(f.still ? foto(f.still, 'w500') : `/img/f/${f.file}`, ''), h('span.pulsa', null, icono('play')), f.done && h('span.visto', { title: 'Visto' }, icono('ok')), f.pos > 0 && barra(f.pos, f.dur)),
-      h('span.txt', null, h('strong', null, `${f.episode}${f.epEnd ? ' y ' + f.epEnd : ''}. ${f.name || 'Capítulo ' + f.episode}`), h('span.sub', null, f.bad ? 'No se puede leer: ' + f.bad : f.missing ? 'Disco no conectado' : duracion(Math.round(f.dur / 60))), f.text && h('span.que', null, f.text))))));
+      h('span.txt', null, h('strong', null, `${f.episode}${f.epEnd ? ' y ' + f.epEnd : ''}. ${f.name || 'Capítulo ' + f.episode}`), h('span.sub', null, f.bad ? 'No se puede leer: ' + f.bad : f.missing ? f.why : duracion(Math.round(f.dur / 60))), f.text && h('span.que', null, f.text))))));
   };
   const marcar = h('button.boton.fino');
   vaciar(chips, ts.map(n => h('button.chip', { 'data-t': n, onclick: () => { act = n; pon(); } }, n === 0 ? 'Especiales' : `Temporada ${n}`)));

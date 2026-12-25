@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"syscall"
 	"unsafe"
 )
@@ -90,6 +91,33 @@ func dataDir() string {
 	}
 	h, _ := os.UserCacheDir() // %LocalAppData%
 	return filepath.Join(h, "ByCine")
+}
+
+// volumeID devuelve el número de serie del disco de una ruta como D:\Pelis; vacío si es de red.
+func volumeID(path string) string {
+	if len(path) < 2 || path[1] != ':' {
+		return ""
+	}
+	root := path[:2] + `\`
+	if t, _, _ := pDriveType.Call(ptr(root)); t != 2 && t != 3 { // extraíble o fijo
+		return ""
+	}
+	var serial uint32
+	if r, _, _ := pVolumeInfo.Call(ptr(root), 0, 0, uintptr(unsafe.Pointer(&serial)), 0, 0, 0, 0); r == 0 || serial == 0 {
+		return ""
+	}
+	return strconv.FormatUint(uint64(serial), 16)
+}
+
+func drives() []string {
+	out := []string{}
+	mask, _, _ := pLogicalDrives.Call()
+	for i := 0; i < 26; i++ {
+		if mask&(1<<i) != 0 {
+			out = append(out, string(rune('A'+i))+`:\`)
+		}
+	}
+	return out
 }
 
 func roots() []Place {

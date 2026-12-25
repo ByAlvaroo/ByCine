@@ -160,6 +160,10 @@ export async function equipoFino() {
   } catch { }
   return o;
 }
+// Android avisa cuando la app se puede instalar; se guarda para ofrecerlo con un botón.
+export const inst = { ev: null };
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); inst.ev = e; dispatchEvent(new Event('instalable')); });
+addEventListener('appinstalled', () => { inst.ev = null; });
 export const instalada = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 export const esApple = () => /iPhone|iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 

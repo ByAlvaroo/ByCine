@@ -59,6 +59,7 @@ func main() {
 	go srv.Serve(ln)
 	go func() { pickEncoder() }()
 	go scanLoop()
+	go watchSources()
 	go playJanitor()
 	go func() {
 		for range time.Tick(3 * time.Second) {

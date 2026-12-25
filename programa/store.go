@@ -21,13 +21,26 @@ type Config struct {
 	RemoteURL     string    `json:"remoteUrl"`
 	Folders       []*Folder `json:"folders"`
 	NextDevice    int       `json:"nextDevice"`
+	Install       string    `json:"install"`             // identifica esta instalación
+	Nodes         []*Node   `json:"nodes,omitempty"`     // otros ordenadores vinculados
+	ShareCode     string    `json:"shareCode,omitempty"` // vacío = este ordenador no comparte con otros
+}
+
+// Node es otro ordenador con ByCine cuyos vídeos se suman a esta videoteca.
+type Node struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	URL  string `json:"url"`
+	Code string `json:"code"`
 }
 
 type Folder struct {
 	ID   string `json:"id"`
 	Path string `json:"path"`
 	Name string `json:"name"`
-	Kind string `json:"kind"` // auto | movies | shows | other
+	Kind string `json:"kind"`           // auto | movies | shows | other
+	Vol  string `json:"vol,omitempty"`  // número de serie del disco, por si cambia de letra
+	Node string `json:"node,omitempty"` // vacío = carpeta de este ordenador
 }
 
 type Limits struct {
@@ -46,6 +59,7 @@ type User struct {
 	Salt      string    `json:"salt"`
 	Hash      string    `json:"hash"`
 	Admin     bool      `json:"admin"`
+	Owner     bool      `json:"owner"` // la primera cuenta: nadie más puede borrarla ni cambiarla
 	Paused    bool      `json:"paused"`
 	Limits    Limits    `json:"limits"`
 	Created   time.Time `json:"created"`
@@ -179,6 +193,9 @@ type File struct {
 	Added    time.Time `json:"added"`
 	Bad      string    `json:"bad,omitempty"`
 	Missing  bool      `json:"missing,omitempty"`
+	Node     string    `json:"node,omitempty"`     // ordenador donde está; vacío = este
+	RemoteID string    `json:"remoteId,omitempty"` // su identificador en ese ordenador
+	Show     string    `json:"show,omitempty"`     // ruta para enseñar, si está en otro ordenador
 }
 
 type Person struct {
@@ -226,6 +243,7 @@ type mainData struct {
 	Devices  map[string]*Device  `json:"devices"`
 	Sessions map[string]*Session `json:"sessions"`
 	Events   []Event             `json:"events"`
+	Invites  map[string]*Invite  `json:"invites,omitempty"`
 }
 
 type libData struct {
@@ -267,6 +285,9 @@ func openStore(dir string) (*Store, error) {
 	if s.Users == nil {
 		s.Users = map[string]*User{}
 	}
+	if s.Invites == nil {
+		s.Invites = map[string]*Invite{}
+	}
 	if s.Devices == nil {
 		s.Devices = map[string]*Device{}
 	}
@@ -288,9 +309,14 @@ func openStore(dir string) (*Store, error) {
 	if s.List == nil {
 		s.List = map[string][]string{}
 	}
+	ensureOwner(s.Users)
 	if s.Config.Name == "" {
 		s.Config.Name = "ByCine"
 		s.Config.RemoteQuality = 720
+	}
+	if s.Config.Install == "" {
+		s.Config.Install = newID(8)
+		s.dirty[0] = true
 	}
 	if s.Config.NextDevice == 0 {
 		s.Config.NextDevice = 1
@@ -392,4 +418,48 @@ func newID(n int) string {
 	b := make([]byte, n)
 	rand.Read(b)
 	return hex.EncodeToString(b)
+}
+
+// shown es la ruta que se le enseña al administrador.
+func (f *File) shown() string {
+	if f.Show != "" {
+		return f.Show
+	}
+	return f.Path
+}
+
+func (s *Store) node(id string) *Node { // con el cerrojo cogido
+	for _, n := range s.Config.Nodes {
+		if n.ID == id {
+			return n
+		}
+	}
+	return nil
+}
+
+// whyMissing explica por qué no se puede ver un archivo ahora mismo. Con el cerrojo cogido.
+func (s *Store) whyMissing(f *File) string {
+	if n := s.node(f.Node); n != nil {
+		if nodeOnline(n.ID) {
+			return "En el ordenador «" + n.Name + "» no está conectado el disco donde está este vídeo."
+		}
+		return "El ordenador «" + n.Name + "», donde está este vídeo, está apagado o sin conexión."
+	}
+	return "El disco donde está este vídeo no está conectado al ordenador."
+}
+
+// ensureOwner marca al administrador más antiguo como principal (los datos de la 0.1 no lo tenían).
+func ensureOwner(users map[string]*User) {
+	var first *User
+	for _, u := range users {
+		if u.Owner {
+			return
+		}
+		if u.Admin && (first == nil || u.Created.Before(first.Created)) {
+			first = u
+		}
+	}
+	if first != nil {
+		first.Owner = true
+	}
 }

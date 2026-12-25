@@ -28,3 +28,6 @@ func roots() []Place {
 	h, _ := os.UserHomeDir()
 	return []Place{{"Inicio", h}, {"/", "/"}}
 }
+
+func volumeID(path string) string { return "" }
+func drives() []string            { return nil }

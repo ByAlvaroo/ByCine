@@ -271,7 +271,7 @@ func longestGap(cuts []float64, dur float64) float64 {
 }
 
 func needKeys(f *File) bool {
-	return !f.KeysDone && f.Bad == "" && !f.Missing && f.Video != nil && f.Video.Codec == "h264" && okPix(f.Video)
+	return f.Node == "" && !f.KeysDone && f.Bad == "" && !f.Missing && f.Video != nil && f.Video.Codec == "h264" && okPix(f.Video)
 }
 
 func okPix(v *Video) bool { return (v.Pix == "yuv420p" || v.Pix == "yuvj420p") && !v.Inter }
@@ -588,7 +588,13 @@ func frameShot(f *File) (string, error) {
 	if _, err := os.Stat(out); err == nil {
 		return out, nil
 	}
-	if ffmpegBin == "" || f.Bad != "" || f.Missing {
+	if f.Bad != "" || f.Missing {
+		return "", errors.New("sin imagen")
+	}
+	if f.Node != "" {
+		return out, nodeShot(f, out)
+	}
+	if ffmpegBin == "" {
 		return "", errors.New("sin imagen")
 	}
 	shotSem <- struct{}{}
