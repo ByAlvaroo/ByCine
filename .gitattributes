@@ -1,0 +1,6 @@
+* text=auto eol=lf
+programa/LEEME.txt text eol=crlf
+*.woff2 binary
+*.png binary
+*.ico binary
+*.jpg binary

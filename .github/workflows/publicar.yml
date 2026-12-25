@@ -1,0 +1,31 @@
+name: Publicar ByCine
+# Al subir cambios del programa, compila el .exe y lo deja en Releases.
+# Para sacar una versión nueva, cambia el número en programa/api.go (const version).
+on:
+  push:
+    branches: [main]
+    paths: ['programa/**', '.github/workflows/publicar.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: publicar
+jobs:
+  windows:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+          cache: false
+      - run: bash programa/empaqueta.sh
+      - name: Publicar la versión
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(sed -n 's/^const version = "\(.*\)"/\1/p' programa/api.go)
+          if gh release view "v$V" >/dev/null 2>&1; then
+            gh release upload "v$V" sale/ByCine.zip --clobber
+          else
+            gh release create "v$V" sale/ByCine.zip --target "$GITHUB_SHA" --title "ByCine $V" --notes "Descarga ByCine.zip, descomprímelo entero y abre ByCine.exe."
+          fi
