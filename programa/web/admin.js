@@ -14,7 +14,7 @@ export async function ajustes(p) {
   if (!V[act] || (!admin && act !== 'cuenta')) { ir('/ajustes', true); return h('div'); }
   if (admin) await estado();
   const r = await V[act](), cuerpo = r.nodo || r;
-  const cuantos = { usuarios: S.me.pending, fichas: E?.settings.tmdb ? E.review.length : 0 };
+  const cuantos = { usuarios: S.me.pending, fichas: E ? E.review.length : 0 };
   const menu = h('nav.pestanas', { 'aria-label': 'Ajustes' }, (admin ? PEST : PEST.slice(0, 1)).map(([k, t]) => h('a', { href: '/ajustes/' + k, 'aria-current': k === act ? 'page' : null }, t, cuantos[k] > 0 && h('b.globo', null, cuantos[k]))));
   return { nodo: h('div.pagina.ajustes', null, h('h1.oculto', null, 'Ajustes'), admin && menu, h('div.panel', null, cuerpo, h('p.firma', null, 'HECHO POR @BYALVARO__'))), limpiar: r.limpiar, lista: () => menu.querySelector('[aria-current]')?.scrollIntoView({ inline: 'center', block: 'nearest' }) };
 }
@@ -239,8 +239,8 @@ function explorador(hecho) {
 // ---------- Fichas ----------
 
 function fichas() {
-  const sin = !E.settings.tmdb, l = [...E.review].sort((a, b) => (a.status === 'none') - (b.status === 'none'));
-  return h('div', null, seccion('Fichas por revisar', sin ? h('p', null, 'Para rellenar títulos, sinopsis, carteles y actores hace falta tu clave gratuita de TMDB. ', h('a', { href: '/ajustes/general' }, 'Ponla en General')) :
+  const sin = !E.settings.tmdb && !E.review.length && E.scan.running, l = [...E.review].sort((a, b) => (a.status === 'none') - (b.status === 'none'));
+  return h('div', null, seccion('Fichas por revisar', sin ? h('p', null, 'Se están buscando. Vuelve en un rato.') :
     l.length ? h('p.suave', null, 'Son las que ByCine no tiene claras. Confírmalas o busca la buena.') : h('p.suave', null, 'Todo encontrado. No queda nada por revisar.'),
     !sin && h('ul.lista.revisa', null, l.map(c => h('li', null, h('a.mini', { href: `/t/${c.id}` }, cartel(c)), h('div.crece', null, h('strong', null, c.name), h('p', null, [c.kind === 'show' ? 'Serie' : 'Película', c.year].filter(Boolean).join(', ')), h('small', null, c.status === 'review' ? 'Se parece, pero no es seguro' : 'No se ha encontrado')),
       h('div.botones', null, c.status === 'review' && h('button.boton.fino.principal', { onclick: intenta(async () => { await api(`/api/admin/title/${c.id}/match`, { ok: true }); recarga(); }) }, 'Es correcta'), h('button.boton.fino', { onclick: async () => busca(await api(`/api/title/${c.id}`), recarga) }, 'Buscar otra'))))),
@@ -255,7 +255,7 @@ export function busca(t, hecho) {
     vaciar(sale, h('p.suave', null, 'Buscando…'));
     try {
       const r = await api(`/api/admin/search?kind=${k.value}&q=${encodeURIComponent(q.value)}&year=${encodeURIComponent(an.value)}`);
-      vaciar(sale, r.length ? r.map(x => h('button.hallazgo', { onclick: intenta(async () => { vaciar(sale, h('p.suave', null, 'Trayendo la ficha…')); const d = await api(`/api/admin/title/${c.id}/match`, { tmdb: x.id, kind: k.value }); await catalogo(); cierra(); aviso('Ficha cambiada'); if (location.pathname.startsWith('/t/') && d.id !== c.id) ir(`/t/${d.id}`, true); else hecho?.(); }) }, h('span.mini', null, cartel({ name: x.name, poster: x.poster })), h('span', null, h('strong', null, x.name, x.year ? ` (${x.year})` : ''), x.original !== x.name && h('small', null, x.original), h('span.que', null, x.overview)))) : h('p.suave', null, 'Nada con ese nombre. Prueba con el título original o sin el año.'));
+      vaciar(sale, r.length ? r.map(x => h('button.hallazgo', { onclick: intenta(async () => { vaciar(sale, h('p.suave', null, 'Trayendo la ficha…')); const d = await api(`/api/admin/title/${c.id}/match`, { tmdb: x.id, ref: x.ref, kind: k.value }); await catalogo(); cierra(); aviso('Ficha cambiada'); if (location.pathname.startsWith('/t/') && d.id !== c.id) ir(`/t/${d.id}`, true); else hecho?.(); }) }, h('span.mini', null, cartel({ name: x.name, poster: x.poster })), h('span', null, h('strong', null, x.name, x.year ? ` (${x.year})` : ''), x.original !== x.name && h('small', null, x.original), h('span.que', null, x.overview)))) : h('p.suave', null, 'Nada con ese nombre. Prueba con el título original o sin el año.'));
     } catch (e) { vaciar(sale, h('p.error', null, e.message)); }
   };
   cierra = ventana('Buscar la ficha', h('div.cuerpo', null, h('form.buscaficha', { onsubmit: e => { e.preventDefault(); va(); } }, q, an, k, h('button.boton.principal', null, 'Buscar')), sale), { ancha: true });
@@ -318,17 +318,17 @@ function general() {
   const s = E.settings, n = campo('Nombre de tu videoteca', { value: s.name, maxlength: 24 }, 'Es el nombre que verá todo el mundo, también en el icono de la app.');
   return h('div', null,
     seccion('Nombre', h('form', { onsubmit: intenta(async e => { e.preventDefault(); await api('/api/admin/settings', { name: n.querySelector('input').value }); aviso('Nombre guardado'); setTimeout(() => location.reload(), 500); }) }, n, h('div.botones', null, h('button.boton.principal', null, 'Guardar nombre')))),
-    seccion('Fichas automáticas', h('p.suave', null, 'Títulos, sinopsis, carteles, actores y edades vienen de TMDB. La clave se queda en este ordenador.'), claveTMDB(() => ir('/ajustes/biblioteca'))),
+    seccion('Fichas automáticas', h('p', null, s.tmdb ? 'Las fichas vienen de TMDB. Lo que no esté allí se busca en Wikidata, Wikipedia y TVmaze.' : 'Los carteles, las sinopsis y los actores se ponen solos, sin que hagas nada. Salen de Wikidata, Wikipedia y TVmaze.'),
+      h('p.suave', null, s.tmdb ? 'Tu clave se queda en este ordenador.' : 'Si quieres más calidad, pon una clave gratuita de TMDB: carteles más nítidos, imágenes de fondo, notas y la sinopsis en español de cada capítulo. Tarda unos cinco minutos y se hace una sola vez.'), claveTMDB(() => ir('/ajustes/biblioteca'))),
     seccion('Este ordenador', interruptor('Arrancar con Windows', s.autostart, 'Así la videoteca está lista siempre que el ordenador esté encendido.', intenta(async e => { await api('/api/admin/settings', { autostart: e.target.checked }); aviso('Guardado'); })),
       h('dl.detalles', null, h('div', null, h('dt', null, 'Convierte vídeo con'), h('dd', null, s.encoder || 'Nada: falta FFmpeg')), h('div', null, h('dt', null, 'Datos guardados en'), h('dd.ruta', null, s.data)), h('div', null, h('dt', null, 'Versión'), h('dd', null, S.me.version)))),
-    seccion('Créditos', h('p.suave', null, 'Los datos y los carteles son de TMDB. Este producto usa la API de TMDB, pero no está avalado ni certificado por TMDB. El vídeo se convierte con FFmpeg, software libre con licencia GPL.')));
+    seccion('Créditos', h('p.suave', null, 'Datos de Wikidata (CC0). Textos de ', h('a', { href: 'https://es.wikipedia.org', target: '_blank', rel: 'noopener' }, 'Wikipedia'), ' y datos e imágenes de series de ', h('a', { href: 'https://www.tvmaze.com', target: '_blank', rel: 'noopener' }, 'TVmaze'), ', con licencia CC BY-SA. Con clave, datos y carteles de TMDB: este producto usa la API de TMDB, pero no está avalado ni certificado por TMDB. El vídeo se convierte con FFmpeg, software libre con licencia GPL.')));
 }
 
 // ---------- Primeros pasos ----------
 
 const guia = () => [
   ['Añade la carpeta de tus vídeos', E.folders.length > 0, '/ajustes/biblioteca', 'Elegir carpeta'],
-  ['Pon tu clave gratuita de TMDB', !!E.settings.tmdb, '/ajustes/general', 'Poner clave', 'Con ella se rellenan solos los carteles, las sinopsis y los actores.'],
   ['Crea un usuario para cada persona', E.users.length > 1, '/ajustes/usuarios/nuevo', 'Crear usuario'],
 ];
 const pasosGuia = () => h('ol.pasos', null, guia().map(([t, ok, r, b, x]) => h('li', { class: ok ? 'hecho' : '' }, h('strong', null, t), ok ? h('span.si', null, icono('ok'), 'Hecho') : h('div', null, x && h('p.suave', null, x), h('a.boton.principal', { href: r }, b)))));

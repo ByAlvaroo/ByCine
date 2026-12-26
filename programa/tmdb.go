@@ -304,6 +304,7 @@ func applyTMDB(key string, t *Title, id int) error {
 			d.Overview = en.Overview
 		}
 	}
+	t.Wiki, t.Maze = "", 0
 	t.TMDB, t.Name, t.Original, t.Year = d.ID, d.Title+d.Name, d.OTitle+d.OName, yearOf(d.Date+d.Air)
 	if t.Original == t.Name {
 		t.Original = ""
@@ -366,7 +367,7 @@ func applyTMDB(key string, t *Title, id int) error {
 		if role == "" && len(p.Roles) > 0 {
 			role = p.Roles[0].Character
 		}
-		t.Cast = append(t.Cast, Credit{pid(p.ID), p.Name, role, imgName(p.Photo)})
+		t.Cast = append(t.Cast, Credit{pid(p.ID), p.Name, role, imgName(p.Photo), ""})
 	}
 	add := func(p tmdbPerson, job string) {
 		for i, c := range t.Crew {
@@ -378,7 +379,7 @@ func applyTMDB(key string, t *Title, id int) error {
 			}
 		}
 		if len(t.Crew) < 16 {
-			t.Crew = append(t.Crew, Credit{pid(p.ID), p.Name, job, imgName(p.Photo)})
+			t.Crew = append(t.Crew, Credit{pid(p.ID), p.Name, job, imgName(p.Photo), ""})
 		}
 	}
 	for _, p := range d.CreatedBy {
@@ -505,6 +506,12 @@ var imgSizes = map[string]bool{"w185": true, "w342": true, "w500": true, "w780":
 func tmdbImage(size, name string) (string, error) {
 	if !imgSizes[size] || !reImg.MatchString(name) {
 		return "", errors.New("imagen no válida")
+	}
+	db.RLock()
+	ext := db.Imgs[name]
+	db.RUnlock()
+	if ext != "" {
+		return extImage(size, name, ext)
 	}
 	out := filepath.Join(db.dir, "imagenes", size+"-"+name)
 	if _, err := os.Stat(out); err == nil {

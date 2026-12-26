@@ -61,10 +61,12 @@ function monta() {
   v.addEventListener('ended', fin);
   v.addEventListener('error', () => { if (v.getAttribute('src') && !r.hls) reintenta(); });
   r.linea.addEventListener('input', () => { r.arrastra = true; const t = r.linea.value / 1000 * dur(); r.linea.style.setProperty('--v', r.linea.value / 10 + '%'); r.burbuja.hidden = false; r.burbuja.textContent = reloj(t); r.burbuja.style.left = r.linea.value / 10 + '%'; muestra(); });
-  r.linea.addEventListener('change', () => { v.currentTime = r.linea.value / 1000 * dur(); r.arrastra = false; r.burbuja.hidden = true; r.linea.blur(); });
+  r.linea.addEventListener('change', () => { v.currentTime = r.linea.value / 1000 * dur(); r.arrastra = false; r.burbuja.hidden = true; r.linea.blur(); muestra(); });
+  r.linea.addEventListener('pointercancel', () => { r.arrastra = false; r.burbuja.hidden = true; });
   let toque = 0;
-  r.mandos.addEventListener('pointerup', e => {
-    if (e.target.closest('button, input')) return;
+  // Se escucha en toda la caja: con los mandos escondidos, el toque cae sobre el vídeo y no sobre ellos.
+  r.caja.addEventListener('pointerup', e => {
+    if (e.target.closest('button, input, a, .proximo, .rmsg')) return;
     const x = e.clientX / innerWidth, ya = Date.now();
     if (e.pointerType === 'mouse') { if (e.button) return; alterna(); if (ya - toque < 300) completa(); toque = ya; return; }
     if (ya - toque < 320 && (x < .35 || x > .65)) { salta(x < .5 ? -10 : 10); toque = 0; muestra(); return; }
@@ -168,7 +170,7 @@ async function manda(r, ultimo) {
 function visible() { if (document.hidden) manda(R); else if (R && !R.v.paused) despierta(); }
 async function despierta() { try { R.bloqueo = await navigator.wakeLock?.request('screen'); } catch { } }
 
-function muestra(espera = matchMedia('(hover: hover)').matches ? 1300 : 2600) {
+function muestra(espera = matchMedia('(hover: hover)').matches ? 1300 : 3500) {
   const r = R; if (!r) return;
   r.caja.classList.remove('quieto'); clearTimeout(r.oculta);
   const quita = () => {
@@ -192,7 +194,7 @@ function completa() {
   const r = R;
   if (document.fullscreenElement) return document.exitFullscreen();
   if (r.caja.requestFullscreen) r.caja.requestFullscreen().then(() => screen.orientation?.lock?.('landscape').catch(() => { })).catch(() => { });
-  else r.v.webkitEnterFullscreen?.();
+  else try { r.v.webkitEnterFullscreen?.(); } catch { aviso('Espera a que empiece el vídeo'); }
 }
 document.addEventListener('fullscreenchange', () => { if (R) vaciar(R.bFull, icono(document.fullscreenElement ? 'reducir' : 'completa')); });
 function pip() {

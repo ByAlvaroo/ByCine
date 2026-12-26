@@ -1,5 +1,5 @@
 // Guarda la parte fija de la app para que abra al instante y avise si el ordenador está apagado.
-const CAJA = 'bycine-0.3';
+const CAJA = 'bycine-0.4';
 const FIJO = ['/', '/app.css', '/tema.js', '/app.js', '/nucleo.js', '/reproductor.js', '/admin.js', '/texto.woff2', '/titulo.woff2', '/icono-192.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CAJA).then(c => c.addAll(FIJO)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(l => Promise.all(l.filter(k => k !== CAJA).map(k => caches.delete(k)))).then(() => self.clients.claim())));

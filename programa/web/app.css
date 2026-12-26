@@ -397,6 +397,7 @@ dialog { color: inherit; border: 0; padding: 0; }
 .rt strong { font: 800 1.75rem/1 Titulo, sans-serif; }
 .rcentro { display: flex; align-items: center; justify-content: center; gap: clamp(1.4rem, 7vw, 4.5rem); }
 .repro .enorme { width: 5rem; height: 5rem; background: rgb(0 0 0 / .45); }
+.repro .salto { width: 3.6rem; height: 3.6rem; border-radius: 50%; background: rgb(0 0 0 / .45); font-size: 1.05rem; padding: 0; display: grid; place-items: center; }
 .enorme .ico { width: 2.7rem; height: 2.7rem; }
 .salto { width: 3.7rem; height: 3.7rem; border-radius: 50%; font-weight: 750; font-size: 1.2rem; }
 .rabajo { padding: 0 1.2rem .8rem; }

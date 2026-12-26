@@ -26,7 +26,7 @@ import (
 //go:embed web
 var webFS embed.FS
 
-const version = "0.3"
+const version = "0.4"
 
 // Place es un punto de partida para elegir carpeta (un disco, Vídeos, Escritorio...).
 type Place struct {
@@ -387,7 +387,7 @@ func apiMe(w http.ResponseWriter, r *http.Request, c *Ctx) (any, error) {
 			}
 		}
 		for _, t := range db.Titles {
-			if t.Status == "review" || t.Status == "none" && db.Config.TMDBKey != "" {
+			if t.Status == "review" || t.Status == "none" && t.Tried {
 				rev++
 			}
 		}
@@ -529,17 +529,18 @@ func apiPeople(w http.ResponseWriter, r *http.Request, c *Ctx) (any, error) {
 		seen := map[string]bool{}
 		for i, l := range [][]Credit{t.Cast, t.Crew} {
 			for _, p := range l {
-				if seen[p.ID] {
+				k := norm(p.Name) // la misma persona puede tener dos números si vienen de bases distintas
+				if seen[k] {
 					continue
 				}
-				seen[p.ID] = true
-				x := m[p.ID]
+				seen[k] = true
+				x := m[k]
 				if x == nil {
 					x = &PersonCard{ID: p.ID, Name: p.Name, Photo: p.Photo}
 					if i == 1 {
 						x.Job = p.Role
 					}
-					m[p.ID] = x
+					m[k] = x
 				}
 				if i == 0 {
 					x.Job = ""
@@ -723,17 +724,39 @@ func apiPerson(w http.ResponseWriter, r *http.Request, c *Ctx) (any, error) {
 	}
 	here := []role{}
 	have := map[string]string{}
-	name, photo := "", ""
-	for tid := range filesBy(&c.U) {
+	name, photo, wq := "", "", ""
+	by := filesBy(&c.U)
+	for tid := range by {
+		for _, l := range [][]Credit{db.Titles[tid].Cast, db.Titles[tid].Crew} {
+			for _, x := range l {
+				if x.ID == id {
+					name = x.Name
+					if x.Q != "" {
+						wq = x.Q
+					}
+				}
+			}
+		}
+	}
+	key1 := norm(name)
+	for tid := range by {
 		t := db.Titles[tid]
 		if t.TMDB > 0 {
 			have[t.Kind+strconv.Itoa(t.TMDB)] = tid
 		}
+		if t.Hint > 0 {
+			have[t.Kind+strconv.Itoa(t.Hint)] = tid
+		}
+		if strings.HasPrefix(t.Wiki, "Q") {
+			have[t.Kind+"-"+t.Wiki[1:]] = tid
+		}
+		hit := false
 		var rs []string
 		for _, l := range [][]Credit{t.Cast, t.Crew} {
 			for _, x := range l {
-				if x.ID == id {
-					name = x.Name
+				// También por el nombre: puede venir de otra base de datos con otro número.
+				if name != "" && (x.ID == id || norm(x.Name) == key1) {
+					hit = true
 					if x.Photo != "" {
 						photo = x.Photo
 					}
@@ -743,7 +766,7 @@ func apiPerson(w http.ResponseWriter, r *http.Request, c *Ctx) (any, error) {
 				}
 			}
 		}
-		if name != "" && (len(rs) > 0 || inCredits(t, id)) {
+		if hit {
 			here = append(here, role{tid, strings.Join(rs, " / ")})
 		}
 	}
@@ -751,8 +774,15 @@ func apiPerson(w http.ResponseWriter, r *http.Request, c *Ctx) (any, error) {
 	if name == "" {
 		return nil, apiErr{404, "none", "Esa persona no sale en nada de la videoteca."}
 	}
-	if (p == nil || time.Since(p.Fetched) > 60*24*time.Hour) && key != "" {
-		if n, err := fetchPerson(key, id); err == nil {
+	own := strings.HasPrefix(id, "n") // de las bases abiertas, que no piden clave
+	if (p == nil || time.Since(p.Fetched) > 60*24*time.Hour) && (key != "" || own) {
+		n, err := (*Person)(nil), error(nil)
+		if own {
+			n, err = openPerson(id, name, wq)
+		} else {
+			n, err = fetchPerson(key, id)
+		}
+		if err == nil {
 			p = n
 			db.Lock()
 			db.People[id] = n
@@ -1671,6 +1701,9 @@ func adminSearch(w http.ResponseWriter, r *http.Request, c *Ctx) (any, error) {
 	key := db.Config.TMDBKey
 	db.RUnlock()
 	y, _ := strconv.Atoi(q.Get("year"))
+	if key == "" {
+		return openSearch(q.Get("kind"), q.Get("q"), y)
+	}
 	hits, err := tmdbSearch(key, q.Get("kind"), q.Get("q"), y)
 	if err != nil {
 		if errors.Is(err, errNoKey) {
@@ -1688,6 +1721,7 @@ func adminSearch(w http.ResponseWriter, r *http.Request, c *Ctx) (any, error) {
 func adminMatch(w http.ResponseWriter, r *http.Request, c *Ctx) (any, error) {
 	var in struct {
 		TMDB int    `json:"tmdb"`
+		Ref  string `json:"ref"` // Q… de Wikidata o m… de TVmaze
 		Kind string `json:"kind"`
 		OK   bool   `json:"ok"` // la ficha propuesta era buena
 	}
@@ -1710,7 +1744,16 @@ func adminMatch(w http.ResponseWriter, r *http.Request, c *Ctx) (any, error) {
 	if in.Kind == "movie" || in.Kind == "show" {
 		t.Kind = in.Kind
 	}
-	if err := applyTMDB(key, &t, in.TMDB); err != nil {
+	var err error
+	switch n, _ := strconv.Atoi(strings.TrimLeft(in.Ref, "Qm")); {
+	case n > 0 && in.Ref[0] == 'Q':
+		err = applyOpen(&t, openHit{Q: "Q" + strconv.Itoa(n)})
+	case n > 0:
+		err = applyOpen(&t, openHit{Maze: n})
+	default:
+		err = applyTMDB(key, &t, in.TMDB)
+	}
+	if err != nil {
 		return nil, bad("tmdb", err.Error())
 	}
 	t.Status, t.Locked, t.Tried = "ok", false, true
@@ -1761,7 +1804,7 @@ func adminTitle(w http.ResponseWriter, r *http.Request, c *Ctx) (any, error) {
 			return Credit{}, false
 		}
 		if p, ok := known[k]; ok {
-			return Credit{p.ID, p.Name, clip(role, 120), p.Photo}, true
+			return Credit{ID: p.ID, Name: p.Name, Role: clip(role, 120), Photo: p.Photo, Q: p.Q}, true
 		}
 		return Credit{ID: "m-" + strings.ReplaceAll(k, " ", "-"), Name: name, Role: clip(role, 120)}, true
 	}

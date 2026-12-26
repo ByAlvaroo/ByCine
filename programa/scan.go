@@ -401,19 +401,27 @@ func fetchCards(all bool) error {
 	key := db.Config.TMDBKey
 	var todo []Title
 	for _, t := range db.Titles {
-		if t.Kind != "video" && t.TMDB == 0 && !t.Locked && t.Status != "manual" && (all || !t.Tried) {
+		if t.Kind != "video" && t.TMDB == 0 && !t.Locked && t.Status != "manual" && (all || !t.Tried) && (key != "" || t.Wiki == "") {
 			todo = append(todo, *t)
 		}
 	}
 	db.RUnlock()
-	if key == "" {
-		return nil
-	}
 	setStep("Buscando las fichas", len(todo))
 	sort.Slice(todo, func(i, j int) bool { return todo[i].Name < todo[j].Name })
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var first error
+	downs := 0
+	fail := func(err error) {
+		mu.Lock()
+		if errors.Is(err, errNoNet) {
+			downs++
+		}
+		if first == nil && err != nil {
+			first = err
+		}
+		mu.Unlock()
+	}
 	ch := make(chan Title)
 	for range 4 {
 		wg.Add(1)
@@ -421,29 +429,24 @@ func fetchCards(all bool) error {
 			defer wg.Done()
 			for t := range ch {
 				mu.Lock()
-				stop := errors.Is(first, errBadKey)
+				k := key
+				if errors.Is(first, errBadKey) {
+					k = ""
+				}
+				down := downs >= 3
 				mu.Unlock()
-				if stop {
+				if down { // no hay internet: no se insiste título por título
 					continue
 				}
-				h, err := tmdbMatch(key, t.Kind, t.GuessN, t.GuessY)
-				if err == nil && h.score >= 0.5 {
-					if err = applyTMDB(key, &t, h.ID); err == nil {
-						t.Status = "ok"
-						if h.score < 0.8 {
-							t.Status = "review"
-						}
-					}
+				done, err := findCard(k, &t)
+				if errors.Is(err, errBadKey) { // la clave no vale: se avisa y se sigue con las bases abiertas
+					fail(err)
+					done, err = findCard("", &t)
 				}
-				if err != nil {
-					mu.Lock()
-					if first == nil {
-						first = err
-					}
-					mu.Unlock()
-				} else {
+				fail(err)
+				if done || err == nil {
 					t.Tried = true
-					fetchEpisodes(key, saveTitle(t))
+					fetchEpisodes(k, saveTitle(t))
 				}
 				tick(t.Name)
 			}
@@ -455,11 +458,15 @@ func fetchCards(all bool) error {
 	close(ch)
 	wg.Wait()
 
+	if downs > 0 {
+		time.AfterFunc(10*time.Minute, startScan)
+	}
+
 	// Capítulos nuevos de series que ya tenían ficha.
 	db.RLock()
 	shows := map[string]bool{}
 	for _, f := range db.Files {
-		if t := db.Titles[f.TitleID]; t != nil && t.Kind == "show" && t.TMDB > 0 && f.Still == "" && f.EpText == "" && time.Since(f.Added) < 72*time.Hour {
+		if t := db.Titles[f.TitleID]; t != nil && t.Kind == "show" && (t.TMDB > 0 && key != "" || t.Maze > 0) && f.Still == "" && f.EpText == "" && time.Since(f.Added) < 72*time.Hour {
 			shows[t.ID] = true
 		}
 	}
@@ -468,6 +475,47 @@ func fetchCards(all bool) error {
 		fetchEpisodes(key, id)
 	}
 	return first
+}
+
+// findCard busca la ficha: con clave, en TMDB; sin ella, o si TMDB no la tiene, en las bases abiertas.
+func findCard(key string, t *Title) (bool, error) {
+	put := func(score float64) {
+		t.Status = "ok"
+		if score < 0.8 {
+			t.Status = "review"
+		}
+	}
+	if key != "" {
+		if t.Hint > 0 && t.Status == "ok" && applyTMDB(key, t, t.Hint) == nil {
+			return true, nil
+		}
+		h, err := tmdbMatch(key, t.Kind, t.GuessN, t.GuessY)
+		if err != nil {
+			return false, err
+		}
+		if h.score >= 0.5 {
+			if err := applyTMDB(key, t, h.ID); err != nil {
+				return false, err
+			}
+			put(h.score)
+			return true, nil
+		}
+	}
+	if t.Wiki != "" {
+		return true, nil
+	}
+	h, err := openMatch(t.Kind, t.GuessN, t.GuessY)
+	if err != nil {
+		return false, err
+	}
+	if h.score < 0.5 {
+		return false, nil
+	}
+	if err := applyOpen(t, h); err != nil {
+		return false, err
+	}
+	put(h.score)
+	return true, nil
 }
 
 // saveTitle guarda la ficha y junta los títulos repetidos.
@@ -480,9 +528,9 @@ func saveTitle(t Title) string {
 	}
 	t.Keys = cur.Keys
 	*cur = t
-	if t.TMDB > 0 {
+	if t.TMDB > 0 || t.Wiki != "" {
 		for id, o := range db.Titles {
-			if id != t.ID && o.TMDB == t.TMDB && o.Kind == t.Kind {
+			if id != t.ID && o.TMDB == t.TMDB && o.Wiki == t.Wiki && o.Kind == t.Kind {
 				for _, f := range db.Files {
 					if f.TitleID == t.ID {
 						f.TitleID = id
@@ -503,8 +551,11 @@ func fetchEpisodes(key, titleID string) {
 	db.RLock()
 	t := db.Titles[titleID]
 	seasons := map[int]bool{}
-	id := 0
-	if t != nil && t.Kind == "show" && t.TMDB > 0 {
+	id, maze := 0, 0
+	if t != nil && t.Kind == "show" && t.TMDB == 0 {
+		maze = t.Maze
+	}
+	if t != nil && t.Kind == "show" && t.TMDB > 0 && key != "" {
 		id = t.TMDB
 		for _, f := range db.Files {
 			if f.TitleID == titleID {
@@ -513,6 +564,9 @@ func fetchEpisodes(key, titleID string) {
 		}
 	}
 	db.RUnlock()
+	if maze > 0 {
+		openEpisodes(titleID, maze)
+	}
 	for n := range seasons {
 		eps, err := tmdbSeason(key, id, n)
 		if err != nil {

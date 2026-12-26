@@ -1,4 +1,4 @@
-BYCINE 0.3
+BYCINE 0.4
 Tu videoteca, en tu propio ordenador.
 
 
@@ -13,11 +13,18 @@ EMPEZAR
    - Si el cortafuegos pregunta, permite el acceso en redes privadas.
      Sin eso, el móvil y el iPad no podrán entrar por la WiFi.
 
-3. Crea tu cuenta de administrador y sigue los tres pasos que salen en Inicio:
-   las carpetas de tus vídeos, la clave gratuita de TMDB y los usuarios.
+3. Crea tu cuenta de administrador y sigue los pasos que salen en Inicio:
+   las carpetas de tus vídeos y los usuarios.
 
 ¿Vienes de otra versión? Apágala, sustituye la carpeta entera por esta y ábrela.
 Tus usuarios, carpetas y fichas se conservan.
+
+
+CARÁTULAS, SINOPSIS Y ACTORES
+
+- Se ponen solos al añadir una carpeta. Hace falta internet la primera vez.
+- Si algo sale mal o no sale, ve a Ajustes > Fichas por revisar.
+- Para más calidad, en Ajustes > General puedes poner una clave gratuita de TMDB.
 
 
 VARIAS CARPETAS, DISCOS Y ORDENADORES
@@ -67,7 +74,8 @@ NOMBRES DE ARCHIVO QUE RECONOCE MEJOR
 
 CRÉDITOS
 
-Datos y carteles: TMDB. Este producto usa la API de TMDB, pero no está avalado
+Datos: Wikidata (CC0), Wikipedia y TVmaze (CC BY-SA). Con clave, datos y
+carteles de TMDB. Este producto usa la API de TMDB, pero no está avalado
 ni certificado por TMDB.
 Vídeo: FFmpeg y FFprobe (licencia GPL v3), compilados por gyan.dev.
 Código fuente: https://ffmpeg.org/download.html

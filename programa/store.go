@@ -99,6 +99,7 @@ type Credit struct {
 	Name  string `json:"name"`
 	Role  string `json:"role,omitempty"`
 	Photo string `json:"photo,omitempty"`
+	Q     string `json:"q,omitempty"` // en Wikidata, si la ficha viene de ahí
 }
 
 type Season struct {
@@ -123,6 +124,9 @@ type Title struct {
 	Poster   string             `json:"poster,omitempty"`
 	Backdrop string             `json:"backdrop,omitempty"`
 	TMDB     int                `json:"tmdb,omitempty"`
+	Wiki     string             `json:"wiki,omitempty"` // ficha de las bases abiertas: Q de Wikidata o m de TVmaze
+	Maze     int                `json:"maze,omitempty"`
+	Hint     int                `json:"hint,omitempty"` // su número en TMDB, por si luego se pone la clave
 	Cast     []Credit           `json:"cast,omitempty"`
 	Crew     []Credit           `json:"crew,omitempty"`
 	Country  []string           `json:"country,omitempty"`
@@ -250,6 +254,7 @@ type libData struct {
 	Titles map[string]*Title  `json:"titles"`
 	Files  map[string]*File   `json:"files"`
 	People map[string]*Person `json:"people"`
+	Imgs   map[string]string  `json:"imgs,omitempty"` // de dónde sale cada imagen que no es de TMDB
 }
 
 type useData struct {
@@ -296,6 +301,9 @@ func openStore(dir string) (*Store, error) {
 	}
 	if s.Titles == nil {
 		s.Titles = map[string]*Title{}
+	}
+	if s.Imgs == nil {
+		s.Imgs = map[string]string{}
 	}
 	if s.Files == nil {
 		s.Files = map[string]*File{}
